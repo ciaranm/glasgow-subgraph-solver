@@ -255,15 +255,38 @@ auto HomomorphismProofs::emit_exact_path_graph(int g, int p, int q, const std::v
         if ((u.first == t) || (std::find(d_n_t.begin(), d_n_t.end(), u.first) != d_n_t.end()))
             continue;
 
+        // The at-most-one of b is only needed on the targets the two adjacencies mention,
+        // N(t) and N(u): those are the literals it cancels. Adding the whole row (one literal
+        // per target vertex) leaves every other literal in the sum, so each _s step would carry
+        // |V(T)| terms per between-vertex. Extract the restriction first, by ia (weakening).
+        std::vector<std::string> am_b;
+        for (auto & b : between_p_and_q) {
+            const auto & pt = adjacency.permitted.at(std::tuple<long, long, long, long>{0, p, b, t});
+            const auto & qu = adjacency.permitted.at(std::tuple<long, long, long, long>{0, q, b, u.first});
+            std::vector<long> s(pt.begin(), pt.end());
+            s.insert(s.end(), qu.begin(), qu.end());
+            std::sort(s.begin(), s.end());
+            s.erase(std::unique(s.begin(), s.end()), s.end());
+            std::string am_label = pathg_prefix + "_eu" + _target_names[u.first] + "_am" + _pattern_names[b];
+            std::string am_line = am_label + " ia";
+            for (auto & w : s)
+                am_line += " 1 ~x" + _proof->variable_name(b, int(w));
+            am_line += " >= " + std::to_string(s.empty() ? 0 : long(s.size()) - 1) + " : " +
+                _proof->at_most_one_value_label(b) + " ;";
+            _proof->emit_proof_line(am_line);
+            am_b.push_back(am_label);
+        }
+
         std::string pol2 = pathg_prefix + "_eu" + _target_names[u.first] + "_s pol";
         bool first2 = true;
+        std::size_t bi = 0;
         for (auto & b : between_p_and_q) {
             pol2 += " " + adjacency.labels.at(std::tuple<long, long, long, long>{0, p, b, t});
             if (! first2)
                 pol2 += " +";
             first2 = false;
             pol2 += " " + adjacency.labels.at(std::tuple<long, long, long, long>{0, q, b, u.first}) + " +";
-            pol2 += " " + _proof->at_most_one_value_label(b) + " +";
+            pol2 += " " + am_b[bi++] + " +";
         }
         // the between-vertices must map to distinct common neighbours of t and u (the z's):
         // global injectivity on each z, or under local injectivity the neighbourhood-
