@@ -48,6 +48,13 @@ namespace gss
         /// Which value-ordering heuristic?
         ValueOrdering value_ordering_heuristic = ValueOrdering::Biased;
 
+        /// Which variable-ordering heuristic?
+        VariableOrdering variable_ordering_heuristic = VariableOrdering::Dom;
+
+        /// Try first, for each variable, the value it had in the largest consistent partial
+        /// assignment seen so far (Solnon, LAD2025), before the value-ordering heuristic.
+        bool value_saving = false;
+
         /// Restarts schedule
         std::unique_ptr<RestartsSchedule> restarts_schedule;
 

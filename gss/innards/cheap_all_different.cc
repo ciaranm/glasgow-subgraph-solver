@@ -18,7 +18,8 @@ namespace
     auto cheap_all_different_with_optional_proofs(
         unsigned target_size,
         vector<HomomorphismDomain> & domains,
-        const HomomorphismModel * const model) -> bool
+        const HomomorphismModel * const model,
+        vector<unsigned> * const blame) -> bool
     {
         // Pick domains smallest first; ties are broken by smallest .v first.
         // For each count p we have a linked list, whose first member is
@@ -47,6 +48,20 @@ namespace
 
         [[maybe_unused]] conditional_t<proof_, unsigned, tuple<>> last_outputted_hall_size{};
 
+        // On failure, report every variable considered so far (the ones whose domains made
+        // up the failing union, plus the one that failed), in the order they were taken.
+        auto report_blame = [&](unsigned upto_bucket, int upto_index) {
+            if (! blame)
+                return;
+            blame->clear();
+            for (unsigned j = 0; j <= upto_bucket; ++j)
+                for (int k = first[j]; k != -1; k = next[k]) {
+                    blame->push_back(domains[k].v);
+                    if (j == upto_bucket && k == upto_index)
+                        return;
+                }
+        };
+
         for (unsigned i = 0; i <= domains.size(); ++i) {
             // iterate over linked lists
             int domain_index = first[i];
@@ -69,8 +84,10 @@ namespace
                         model->proofs()->emit_hall_set_or_violator(hall_lhs, hall_rhs);
                     }
 
-                if (0 == d.count)
+                if (0 == d.count) {
+                    report_blame(i, domain_index);
                     return false;
+                }
 
                 domains_so_far |= d.values;
                 ++neighbours_so_far;
@@ -88,6 +105,7 @@ namespace
                         }
                         model->proofs()->emit_hall_set_or_violator(lhs, rhs);
                     }
+                    report_blame(i, domain_index);
                     return false;
                 }
                 else if (domains_so_far_popcount == neighbours_so_far) {
@@ -114,10 +132,10 @@ namespace
 }
 
 auto gss::innards::cheap_all_different(unsigned target_size, vector<HomomorphismDomain> & domains, const shared_ptr<Proof> & proof,
-    const HomomorphismModel * const model) -> bool
+    const HomomorphismModel * const model, vector<unsigned> * const blame) -> bool
 {
     if (! proof.get())
-        return cheap_all_different_with_optional_proofs<false>(target_size, domains, model);
+        return cheap_all_different_with_optional_proofs<false>(target_size, domains, model, blame);
     else
-        return cheap_all_different_with_optional_proofs<true>(target_size, domains, model);
+        return cheap_all_different_with_optional_proofs<true>(target_size, domains, model, blame);
 }

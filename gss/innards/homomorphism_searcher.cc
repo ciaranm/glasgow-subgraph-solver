@@ -37,6 +37,74 @@ HomomorphismSearcher::HomomorphismSearcher(const HomomorphismModel & m, const Ho
         watches.table.target_size = model.target_size;
         watches.table.data.resize(model.pattern_size * model.target_size);
     }
+
+    if (params.variable_ordering_heuristic == VariableOrdering::DomWdeg) {
+        _pair_weights.resize(model.pattern_size);
+        _vertex_weights.resize(model.pattern_size, 0.0);
+        _unassigned_stamp.resize(model.pattern_size, 0);
+        // every pattern edge is a constraint, initially of weight one
+        for (unsigned v = 0; v < model.pattern_size; ++v)
+            for (unsigned w = 0; w < model.pattern_size; ++w)
+                if (v != w && ((model.pattern_adjacency_bits(v, w) & 1u) || (model.pattern_adjacency_bits(w, v) & 1u)))
+                    _pair_weights[v].emplace_back(w, 1.0);
+    }
+
+    if (params.value_saving)
+        _saved_values.resize(model.pattern_size, -1);
+}
+
+auto HomomorphismSearcher::bump_pair_weight(unsigned v, unsigned w) -> void
+{
+    auto bump = [&](unsigned a, unsigned b) {
+        for (auto & [c, weight] : _pair_weights[a])
+            if (c == b) {
+                weight += 1.0;
+                return;
+            }
+        _pair_weights[a].emplace_back(b, 1.0);
+    };
+    bump(v, w);
+    bump(w, v);
+}
+
+auto HomomorphismSearcher::bump_vertex_weight(unsigned v) -> void
+{
+    _vertex_weights[v] += 1.0;
+}
+
+auto HomomorphismSearcher::note_adjacency_failure(unsigned assigned, unsigned wiped) -> void
+{
+    if (_pair_weights.empty())
+        return;
+
+    // the pair is a constraint if it is adjacent in any graph (or always, if induced);
+    // otherwise only injectivity relates them
+    if (params.induced || model.pattern_adjacency_bits(assigned, wiped) || model.pattern_adjacency_bits(wiped, assigned))
+        bump_pair_weight(assigned, wiped);
+    else {
+        bump_vertex_weight(assigned);
+        bump_vertex_weight(wiped);
+    }
+}
+
+auto HomomorphismSearcher::weighted_degree(unsigned v) const -> double
+{
+    double result = _vertex_weights[v];
+    for (auto & [w, weight] : _pair_weights[v])
+        if (_unassigned_stamp[w] == _current_stamp)
+            result += weight;
+    return result;
+}
+
+auto HomomorphismSearcher::note_saved_assignment(const HomomorphismAssignments & assignments, std::size_t size) -> void
+{
+    if (_saved_values.empty() || size <= _saved_size)
+        return;
+
+    _saved_size = size;
+    fill(_saved_values.begin(), _saved_values.end(), -1);
+    for (std::size_t i = 0; i < size; ++i)
+        _saved_values[assignments.values[i].assignment.pattern_vertex] = int(assignments.values[i].assignment.target_vertex);
 }
 
 auto HomomorphismSearcher::assignments_as_proof_decisions(const HomomorphismAssignments & assignments) const -> vector<pair<int, int>>
@@ -164,6 +232,15 @@ auto HomomorphismSearcher::restarting_search(
         break;
     }
 
+    if (! _saved_values.empty()) {
+        int saved = _saved_values[branch_domain->v];
+        if (saved != -1) {
+            auto it = find(branch_v.begin(), branch_v.begin() + branch_v_end, saved);
+            if (it != branch_v.begin() + branch_v_end)
+                rotate(branch_v.begin(), it, it + 1);
+        }
+    }
+
     int discrepancy_count = 0;
     bool actually_hit_a_failure = false;
 
@@ -190,6 +267,8 @@ auto HomomorphismSearcher::restarting_search(
         // propagate
         ++propagations;
         if (! propagate(false, new_domains, assignments)) {
+            note_saved_assignment(assignments, assignments_size);
+
             // failure? restore assignments and go on to the next thing
             if (proof)
                 model.proofs()->propagation_failure(assignments_as_proof_decisions(assignments), int(branch_domain->v), int(*f_v));
@@ -363,6 +442,33 @@ auto HomomorphismSearcher::copy_nonfixed_domains_and_make_assignment(
 auto HomomorphismSearcher::find_branch_domain(const Domains & domains) -> const HomomorphismDomain *
 {
     const HomomorphismDomain * result = nullptr;
+
+    if (params.variable_ordering_heuristic == VariableOrdering::DomWdeg) {
+        ++_current_stamp;
+        for (auto & d : domains)
+            if (! d.fixed)
+                _unassigned_stamp[d.v] = _current_stamp;
+
+        double result_score = 0.0;
+        for (auto & d : domains)
+            if (! d.fixed) {
+                // a vertex in no weighted constraint goes last
+                double score = max(weighted_degree(d.v), 1e-9);
+                if (! result) {
+                    result = &d;
+                    result_score = score;
+                    continue;
+                }
+                // d.count / score < result->count / result_score
+                double lhs = double(d.count) * result_score, rhs = double(result->count) * score;
+                if (lhs < rhs || (lhs == rhs && model.pattern_degree(0, d.v) > model.pattern_degree(0, result->v))) {
+                    result = &d;
+                    result_score = score;
+                }
+            }
+        return result;
+    }
+
     for (auto & d : domains)
         if (! d.fixed)
             if ((! result) ||
@@ -593,8 +699,10 @@ auto HomomorphismSearcher::propagate_simple_constraints(Domains & new_domains, c
 
         // we might have removed values
         d.count = d.values.count();
-        if (0 == d.count)
+        if (0 == d.count) {
+            note_adjacency_failure(current_assignment.pattern_vertex, d.v);
             return false;
+        }
     }
 
     return true;
@@ -829,8 +937,13 @@ auto HomomorphismSearcher::propagate(bool initial, Domains & new_domains, Homomo
                             if (d.v == a.pattern_vertex) {
                                 if (d.values.test(a.target_vertex)) {
                                     d.values.reset(a.target_vertex);
-                                    if (0 == --d.count)
+                                    if (0 == --d.count) {
                                         wipeout = true;
+                                        if (! _vertex_weights.empty()) {
+                                            bump_vertex_weight(d.v);
+                                            bump_vertex_weight(current_assignment->pattern_vertex);
+                                        }
+                                    }
                                 }
                                 break;
                             }
@@ -854,8 +967,12 @@ auto HomomorphismSearcher::propagate(bool initial, Domains & new_domains, Homomo
 
         // propagate all different
         if (params.injectivity == Injectivity::Injective)
-            if (! cheap_all_different(model.target_size, new_domains, proof, &model))
+            if (! cheap_all_different(model.target_size, new_domains, proof, &model, _vertex_weights.empty() ? nullptr : &_blame)) {
+                for (auto v : _blame)
+                    bump_vertex_weight(v);
+                _blame.clear();
                 return false;
+            }
         done_globals_at_least_once = true;
     }
 

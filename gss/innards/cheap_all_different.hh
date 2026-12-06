@@ -10,7 +10,7 @@
 namespace gss::innards
 {
     auto cheap_all_different(unsigned target_size, std::vector<HomomorphismDomain> & domains, const std::shared_ptr<Proof> & proof,
-        const HomomorphismModel * const) -> bool;
+        const HomomorphismModel * const, std::vector<unsigned> * const blame = nullptr) -> bool;
 }
 
 #endif
