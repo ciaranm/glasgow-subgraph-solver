@@ -107,7 +107,7 @@ namespace
         if (0 == data.target_cliques_sizes[0][v])
             for (unsigned g = 0; g < data.max_graphs_for_clique_size_constraints; ++g) {
                 data.target_cliques_sizes[g][v] = find_clique(timeout, target_size, graphs.target_graph_rows, g, max_graphs, v,
-                    data.largest_pattern_clique[g], data.target_cliques_best_knowns[0], data.target_cliques_build_times,
+                    data.largest_pattern_clique[g], data.target_cliques_best_knowns[g], data.target_cliques_build_times,
                     data.target_cliques_solve_times, data.target_cliques_solve_find_nodes, data.target_cliques_solve_prove_nodes);
             }
     }
