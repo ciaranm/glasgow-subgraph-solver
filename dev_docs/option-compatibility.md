@@ -121,7 +121,7 @@ same shape.
 
 ## What the sweep covers
 
-`gss/option_sweep_test.cc` is a pairwise covering array over fifteen option columns, times
+`gss/option_sweep_test.cc` is a pairwise covering array over seventeen option columns, times
 nineteen instance families (loops × directed × vertex labels × edge labels, plus a clique
 pattern, a pattern bigger than its target, and an equal-sized pair). Its reference is the same
 instance solved with the filtering off, and it checks that satisfiability and — where

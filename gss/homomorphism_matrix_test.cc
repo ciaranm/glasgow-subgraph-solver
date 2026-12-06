@@ -331,3 +331,17 @@ TEST_CASE("value-ordering heuristics do not change the solution count")
         CHECK(solve_homomorphism_problem(p3, k3, params).solution_count == 6);
     }
 }
+
+TEST_CASE("variable-ordering heuristics and value saving do not change the solution count")
+{
+    auto p3 = csv("a,b\nb,c\n");
+    auto k3 = csv("1,2\n2,3\n1,3\n");
+
+    for (auto heuristic : {VariableOrdering::Dom, VariableOrdering::DomWdeg})
+        for (bool saving : {false, true}) {
+            auto params = make_params();
+            params.variable_ordering_heuristic = heuristic;
+            params.value_saving = saving;
+            CHECK(solve_homomorphism_problem(p3, k3, params).solution_count == 6);
+        }
+}

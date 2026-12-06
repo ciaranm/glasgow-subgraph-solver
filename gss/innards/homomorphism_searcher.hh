@@ -95,6 +95,26 @@ namespace gss::innards
         const bool _record_filter_activations, _verbose_proof_comments, _track_removals;
         FilterActivations _filter_activations;
 
+        // dom/wdeg: for each pattern vertex, the weighted pairs it is in (a pair weight is
+        // shared between both ends and kept in step), and a per-vertex weight for failures
+        // that are not one pair's doing (all-different, injectivity, nogoods).
+        std::vector<std::vector<std::pair<unsigned, double>>> _pair_weights;
+        std::vector<double> _vertex_weights;
+        std::vector<double> _total_weights; // vertex weight plus every pair weight, assigned or not
+        std::vector<unsigned> _blame;
+        std::vector<unsigned> _unassigned_stamp;
+        unsigned _current_stamp = 0;
+
+        // value saving: the largest consistent partial assignment seen so far
+        std::vector<int> _saved_values;
+        std::size_t _saved_size = 0;
+
+        auto bump_pair_weight(unsigned v, unsigned w) -> void;
+        auto bump_vertex_weight(unsigned v) -> void;
+        auto note_adjacency_failure(unsigned assigned, unsigned wiped) -> void;
+        auto note_saved_assignment(const HomomorphismAssignments & assignments, std::size_t size) -> void;
+        auto weighted_degree(unsigned v) const -> double;
+
         auto assignments_as_proof_decisions(const HomomorphismAssignments & assignments) const -> std::vector<std::pair<int, int>>;
 
         auto solution_in_proof_form(const HomomorphismAssignments & assignments) const -> std::vector<std::pair<NamedVertex, NamedVertex>>;

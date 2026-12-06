@@ -74,6 +74,8 @@ auto main(int argc, char * argv[]) -> int
             ("restart-minimum", "Specify a minimum number of backtracks before a timed restart can trigger", cxxopts::value<int>()) //
             ("luby-constant", "Specify the starting constant / multiplier for Luby restarts", cxxopts::value<int>()) //
             ("value-ordering", "Specify value-ordering heuristic (biased / degree / antidegree / random / none)", cxxopts::value<string>()) //
+            ("variable-ordering", "Specify variable-ordering heuristic (dom / domwdeg)", cxxopts::value<string>()) //
+            ("value-saving", "Try first the value from the largest consistent partial assignment seen so far") //
             ("staged", "Staged preprocessing: cheap filtering first, build supplemental graphs only if a first bounded search round does not solve it (sequential only)");
 
         options.add_options("Advanced input processing options") //
@@ -203,6 +205,20 @@ auto main(int argc, char * argv[]) -> int
             else
                 params.restarts_schedule = make_unique<LubyRestartsSchedule>(LubyRestartsSchedule::default_multiplier);
         }
+
+        if (options_vars.count("variable-ordering")) {
+            string variable_ordering_heuristic = options_vars["variable-ordering"].as<string>();
+            if (variable_ordering_heuristic == "dom")
+                params.variable_ordering_heuristic = VariableOrdering::Dom;
+            else if (variable_ordering_heuristic == "domwdeg")
+                params.variable_ordering_heuristic = VariableOrdering::DomWdeg;
+            else {
+                cerr << "Unknown variable-ordering heuristic '" << variable_ordering_heuristic << "'" << endl;
+                return EXIT_FAILURE;
+            }
+        }
+
+        params.value_saving = options_vars.count("value-saving");
 
         if (options_vars.count("value-ordering")) {
             string value_ordering_heuristic = options_vars["value-ordering"].as<string>();
