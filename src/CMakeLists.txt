@@ -157,6 +157,11 @@ if(VERIPB_EXECUTABLE)
         ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
     gss_add_proof_test(proof_hom_clique ${SUB} --no-supplementals --no-nds --cliques
         --format lad ${GSS_INSTANCES}/k4.lad ${GSS_INSTANCES}/k33.lad)
+    # The hom-clique colour bound with a colour class of one target vertex (#143): pattern
+    # v0's neighbourhood is a triangle, and the neighbours of target v1 (v0, v2, v3) colour
+    # with two classes, one of them a single vertex, whose at-most-one must be derived too.
+    gss_add_proof_test(proof_hom_clique_singleton_class ${SUB} --no-supplementals --no-nds --cliques
+        --format csv ${GSS_INSTANCES}/clique_singleton_pattern.csv ${GSS_INSTANCES}/clique_singleton_target.csv)
     # a pattern vertex whose degree exceeds every target's: domain empties at init.
     gss_add_proof_test(proof_empty_domain ${SUB_MIN}
         --format lad ${GSS_INSTANCES}/star5.lad ${GSS_INSTANCES}/path5.lad)
