@@ -41,12 +41,15 @@ HomomorphismSearcher::HomomorphismSearcher(const HomomorphismModel & m, const Ho
     if (params.variable_ordering_heuristic == VariableOrdering::DomWdeg) {
         _pair_weights.resize(model.pattern_size);
         _vertex_weights.resize(model.pattern_size, 0.0);
+        _total_weights.resize(model.pattern_size, 0.0);
         _unassigned_stamp.resize(model.pattern_size, 0);
         // every pattern edge is a constraint, initially of weight one
         for (unsigned v = 0; v < model.pattern_size; ++v)
             for (unsigned w = 0; w < model.pattern_size; ++w)
                 if (v != w && ((model.pattern_adjacency_bits(v, w) & 1u) || (model.pattern_adjacency_bits(w, v) & 1u)))
                     _pair_weights[v].emplace_back(w, 1.0);
+        for (unsigned v = 0; v < model.pattern_size; ++v)
+            _total_weights[v] = double(_pair_weights[v].size());
     }
 
     if (params.value_saving)
@@ -56,6 +59,7 @@ HomomorphismSearcher::HomomorphismSearcher(const HomomorphismModel & m, const Ho
 auto HomomorphismSearcher::bump_pair_weight(unsigned v, unsigned w) -> void
 {
     auto bump = [&](unsigned a, unsigned b) {
+        _total_weights[a] += 1.0;
         for (auto & [c, weight] : _pair_weights[a])
             if (c == b) {
                 weight += 1.0;
@@ -70,6 +74,7 @@ auto HomomorphismSearcher::bump_pair_weight(unsigned v, unsigned w) -> void
 auto HomomorphismSearcher::bump_vertex_weight(unsigned v) -> void
 {
     _vertex_weights[v] += 1.0;
+    _total_weights[v] += 1.0;
 }
 
 auto HomomorphismSearcher::note_adjacency_failure(unsigned assigned, unsigned wiped) -> void
@@ -452,6 +457,11 @@ auto HomomorphismSearcher::find_branch_domain(const Domains & domains) -> const 
         double result_score = 0.0;
         for (auto & d : domains)
             if (! d.fixed) {
+                // the total weight bounds the weighted degree from above, so if even that
+                // cannot beat the best ratio so far, skip summing
+                if (result && double(d.count) * result_score > double(result->count) * max(_total_weights[d.v], 1e-9))
+                    continue;
+
                 // a vertex in no weighted constraint goes last
                 double score = max(weighted_degree(d.v), 1e-9);
                 if (! result) {

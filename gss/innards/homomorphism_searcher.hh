@@ -100,6 +100,7 @@ namespace gss::innards
         // that are not one pair's doing (all-different, injectivity, nogoods).
         std::vector<std::vector<std::pair<unsigned, double>>> _pair_weights;
         std::vector<double> _vertex_weights;
+        std::vector<double> _total_weights; // vertex weight plus every pair weight, assigned or not
         std::vector<unsigned> _blame;
         std::vector<unsigned> _unassigned_stamp;
         unsigned _current_stamp = 0;
