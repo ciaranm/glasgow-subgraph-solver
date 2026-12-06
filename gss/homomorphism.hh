@@ -55,6 +55,19 @@ namespace gss
         /// assignment seen so far (Solnon, LAD2025), before the value-ordering heuristic.
         bool value_saving = false;
 
+        /// EXPERIMENT: rounds whose Luby multiplier is 1 are 'short'. Skip value saving on them;
+        /// branch with dom rather than dom/wdeg on them; do not bump weights on them.
+        bool saving_long_runs_only = false;
+        bool dom_on_short_runs = false;
+        bool freeze_weights_on_short_runs = false;
+
+        /// EXPERIMENT: if non-negative, break the last variable-ordering tie by a random
+        /// permutation of the pattern vertices from this seed, not by domain order.
+        int tie_break_seed = -1;
+
+        /// EXPERIMENT: if non-negative, seed the value-ordering generator (sequential search).
+        int value_seed = -1;
+
         /// Restarts schedule
         std::unique_ptr<RestartsSchedule> restarts_schedule;
 

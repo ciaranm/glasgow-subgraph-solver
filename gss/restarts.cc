@@ -74,6 +74,11 @@ auto LubyRestartsSchedule::clone() -> LubyRestartsSchedule *
     return new LubyRestartsSchedule(*this);
 }
 
+auto LubyRestartsSchedule::current_multiplier() const -> long long
+{
+    return *_current_sequence / _sequence.front();
+}
+
 auto LubyRestartsSchedule::might_restart() -> bool
 {
     return true;

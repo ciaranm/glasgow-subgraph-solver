@@ -76,6 +76,11 @@ auto main(int argc, char * argv[]) -> int
             ("value-ordering", "Specify value-ordering heuristic (biased / degree / antidegree / random / none)", cxxopts::value<string>()) //
             ("variable-ordering", "Specify variable-ordering heuristic (dom / domwdeg)", cxxopts::value<string>()) //
             ("value-saving", "Try first the value from the largest consistent partial assignment seen so far") //
+            ("saving-long-runs-only", "EXPERIMENT: no value saving on Luby multiplier 1 rounds") //
+            ("dom-on-short-runs", "EXPERIMENT: branch with dom, not dom/wdeg, on Luby multiplier 1 rounds") //
+            ("freeze-weights-on-short-runs", "EXPERIMENT: do not bump dom/wdeg weights on Luby multiplier 1 rounds") //
+            ("tie-break-seed", "EXPERIMENT: break variable-ordering ties by a random vertex permutation", cxxopts::value<int>()) //
+            ("value-seed", "EXPERIMENT: seed the value-ordering generator", cxxopts::value<int>()) //
             ("staged", "Staged preprocessing: cheap filtering first, build supplemental graphs only if a first bounded search round does not solve it (sequential only)");
 
         options.add_options("Advanced input processing options") //
@@ -219,6 +224,13 @@ auto main(int argc, char * argv[]) -> int
         }
 
         params.value_saving = options_vars.count("value-saving");
+        params.saving_long_runs_only = options_vars.count("saving-long-runs-only");
+        params.dom_on_short_runs = options_vars.count("dom-on-short-runs");
+        params.freeze_weights_on_short_runs = options_vars.count("freeze-weights-on-short-runs");
+        if (options_vars.count("tie-break-seed"))
+            params.tie_break_seed = options_vars["tie-break-seed"].as<int>();
+        if (options_vars.count("value-seed"))
+            params.value_seed = options_vars["value-seed"].as<int>();
 
         if (options_vars.count("value-ordering")) {
             string value_ordering_heuristic = options_vars["value-ordering"].as<string>();

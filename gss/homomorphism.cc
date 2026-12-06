@@ -119,6 +119,13 @@ namespace
                 stage1_schedule = make_unique<GeometricRestartsSchedule>(double(params.staged_first_round_backtracks), 1.0);
             RestartsSchedule * active_schedule = staging ? stage1_schedule.get() : params.restarts_schedule.get();
 
+            if (params.value_seed >= 0)
+                searcher.set_seed(params.value_seed);
+
+            // EXPERIMENT: time and nodes in short (Luby multiplier 1) and longer rounds
+            long long short_rounds = 0, long_rounds = 0, short_us = 0, long_us = 0, last_multiplier = 0;
+            unsigned long long short_nodes = 0, long_nodes = 0;
+
             while (! done) {
                 ++number_of_restarts;
 
@@ -143,6 +150,32 @@ namespace
 
                 // the schedule that bounds this round (stage 1's budget, or the user's)
                 RestartsSchedule * round_schedule = active_schedule;
+
+                auto round_multiplier = round_schedule->current_multiplier();
+                last_multiplier = round_multiplier;
+                searcher.set_short_run(round_multiplier == 1);
+                auto round_start = steady_clock::now();
+                auto round_start_nodes = result.nodes;
+                struct RoundTally
+                {
+                    std::function<void()> f;
+                    ~RoundTally()
+                    {
+                        f();
+                    }
+                } round_tally{[&]() {
+                    auto us = duration_cast<std::chrono::microseconds>(steady_clock::now() - round_start).count();
+                    if (round_multiplier == 1) {
+                        ++short_rounds;
+                        short_us += us;
+                        short_nodes += result.nodes - round_start_nodes;
+                    }
+                    else {
+                        ++long_rounds;
+                        long_us += us;
+                        long_nodes += result.nodes - round_start_nodes;
+                    }
+                }};
 
                 ++result.propagations;
                 if (searcher.propagate(true, domains, assignments)) {
@@ -202,6 +235,14 @@ namespace
 
             if (params.restarts_schedule->might_restart())
                 result.extra_stats.emplace_back("restarts = " + to_string(number_of_restarts));
+
+            result.extra_stats.emplace_back("short_rounds = " + to_string(short_rounds));
+            result.extra_stats.emplace_back("long_rounds = " + to_string(long_rounds));
+            result.extra_stats.emplace_back("short_round_us = " + to_string(short_us));
+            result.extra_stats.emplace_back("long_round_us = " + to_string(long_us));
+            result.extra_stats.emplace_back("short_round_nodes = " + to_string(short_nodes));
+            result.extra_stats.emplace_back("long_round_nodes = " + to_string(long_nodes));
+            result.extra_stats.emplace_back("last_round_multiplier = " + to_string(last_multiplier));
 
             result.extra_stats.emplace_back("shape_graphs = " + to_string(model.max_graphs));
 

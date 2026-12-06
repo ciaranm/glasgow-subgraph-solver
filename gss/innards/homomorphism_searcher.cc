@@ -2,6 +2,7 @@
 #include <gss/innards/homomorphism_proofs.hh>
 #include <gss/innards/homomorphism_searcher.hh>
 
+#include <numeric>
 #include <optional>
 
 using namespace gss;
@@ -54,10 +55,19 @@ HomomorphismSearcher::HomomorphismSearcher(const HomomorphismModel & m, const Ho
 
     if (params.value_saving)
         _saved_values.resize(model.pattern_size, -1);
+
+    if (params.tie_break_seed >= 0) {
+        _tie_rank.resize(model.pattern_size);
+        iota(_tie_rank.begin(), _tie_rank.end(), 0u);
+        mt19937 tie_rand(unsigned(params.tie_break_seed));
+        shuffle(_tie_rank.begin(), _tie_rank.end(), tie_rand);
+    }
 }
 
 auto HomomorphismSearcher::bump_pair_weight(unsigned v, unsigned w) -> void
 {
+    if (_short_run && params.freeze_weights_on_short_runs)
+        return;
     auto bump = [&](unsigned a, unsigned b) {
         _total_weights[a] += 1.0;
         for (auto & [c, weight] : _pair_weights[a])
@@ -73,6 +83,8 @@ auto HomomorphismSearcher::bump_pair_weight(unsigned v, unsigned w) -> void
 
 auto HomomorphismSearcher::bump_vertex_weight(unsigned v) -> void
 {
+    if (_short_run && params.freeze_weights_on_short_runs)
+        return;
     _vertex_weights[v] += 1.0;
     _total_weights[v] += 1.0;
 }
@@ -237,7 +249,7 @@ auto HomomorphismSearcher::restarting_search(
         break;
     }
 
-    if (! _saved_values.empty()) {
+    if (! _saved_values.empty() && ! (_short_run && params.saving_long_runs_only)) {
         int saved = _saved_values[branch_domain->v];
         if (saved != -1) {
             auto it = find(branch_v.begin(), branch_v.begin() + branch_v_end, saved);
@@ -448,7 +460,13 @@ auto HomomorphismSearcher::find_branch_domain(const Domains & domains) -> const 
 {
     const HomomorphismDomain * result = nullptr;
 
-    if (params.variable_ordering_heuristic == VariableOrdering::DomWdeg) {
+    // EXPERIMENT: with a tie-break seed, equal candidates go by a random rank, not domain order
+    auto tie_wins = [&](const HomomorphismDomain & d, const HomomorphismDomain & r) {
+        auto dd = model.pattern_degree(0, d.v), rd = model.pattern_degree(0, r.v);
+        return dd > rd || (dd == rd && ! _tie_rank.empty() && _tie_rank[d.v] < _tie_rank[r.v]);
+    };
+
+    if (params.variable_ordering_heuristic == VariableOrdering::DomWdeg && ! (_short_run && params.dom_on_short_runs)) {
         ++_current_stamp;
         for (auto & d : domains)
             if (! d.fixed)
@@ -471,7 +489,7 @@ auto HomomorphismSearcher::find_branch_domain(const Domains & domains) -> const 
                 }
                 // d.count / score < result->count / result_score
                 double lhs = double(d.count) * result_score, rhs = double(result->count) * score;
-                if (lhs < rhs || (lhs == rhs && model.pattern_degree(0, d.v) > model.pattern_degree(0, result->v))) {
+                if (lhs < rhs || (lhs == rhs && tie_wins(d, *result))) {
                     result = &d;
                     result_score = score;
                 }
@@ -483,7 +501,7 @@ auto HomomorphismSearcher::find_branch_domain(const Domains & domains) -> const 
         if (! d.fixed)
             if ((! result) ||
                 (d.count < result->count) ||
-                (d.count == result->count && model.pattern_degree(0, d.v) > model.pattern_degree(0, result->v)))
+                (d.count == result->count && tie_wins(d, *result)))
                 result = &d;
     return result;
 }

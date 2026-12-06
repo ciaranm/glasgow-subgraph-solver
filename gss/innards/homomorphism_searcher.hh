@@ -109,6 +109,10 @@ namespace gss::innards
         std::vector<int> _saved_values;
         std::size_t _saved_size = 0;
 
+        // EXPERIMENT: is the current round a short (Luby multiplier 1) one; tie-break ranks
+        bool _short_run = false;
+        std::vector<unsigned> _tie_rank;
+
         auto bump_pair_weight(unsigned v, unsigned w) -> void;
         auto bump_vertex_weight(unsigned v) -> void;
         auto note_adjacency_failure(unsigned assigned, unsigned wiped) -> void;
@@ -173,6 +177,11 @@ namespace gss::innards
         auto add_extra_stats(std::list<std::string> & stats) const -> void;
 
         auto set_seed(int n) -> void;
+
+        auto set_short_run(bool s) -> void
+        {
+            _short_run = s;
+        }
 
         // The nogood store is owned by the carried SolveState (sequential path) or
         // by a per-thread vector (threaded path), not by the searcher, so that

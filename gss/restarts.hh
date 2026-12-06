@@ -18,6 +18,13 @@ namespace gss
         virtual auto should_restart() -> bool = 0;
         virtual auto might_restart() -> bool = 0;
         virtual auto clone() -> RestartsSchedule * = 0;
+
+        /// EXPERIMENT: the current round's length as a multiple of the first round's, or 0 if
+        /// the schedule has no such notion.
+        virtual auto current_multiplier() const -> long long
+        {
+            return 0;
+        }
     };
 
     class NoRestartsSchedule final : public RestartsSchedule
@@ -48,6 +55,7 @@ namespace gss
         virtual auto should_restart() -> bool override;
         virtual auto might_restart() -> bool override;
         virtual auto clone() -> LubyRestartsSchedule * override;
+        virtual auto current_multiplier() const -> long long override;
     };
 
     class GeometricRestartsSchedule final : public RestartsSchedule
