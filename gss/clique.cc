@@ -782,10 +782,8 @@ namespace
                     ruled_out.intersect_with_complement(adj[v]);
                     ruled_out.reset(v);
                     vector<int> non_neighbours;
-                    for (auto w = ruled_out.find_first(); w != decltype(ruled_out)::npos; w = ruled_out.find_first()) {
-                        ruled_out.reset(w);
+                    for (auto w : ruled_out)
                         non_neighbours.push_back(order[w]);
-                    }
                     proof->clique_branching_on(order[v], non_neighbours);
                 }
 
