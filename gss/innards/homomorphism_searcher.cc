@@ -421,8 +421,7 @@ auto HomomorphismSearcher::count_last_vertex(HomomorphismAssignments & assignmen
             auto recorded = last.values;
             recorded &= _tally->relevant[*i];
             auto n_recorded = recorded.count();
-            for (auto t = recorded.find_first(); t != decltype(recorded)::npos; t = recorded.find_first()) {
-                recorded.reset(t);
+            for (auto t : recorded) {
                 key[*i] = int(t);
                 ++_tally->counts[key];
             }
@@ -442,9 +441,7 @@ auto HomomorphismSearcher::count_last_vertex(HomomorphismAssignments & assignmen
     if (_split_proof) {
         std::map<vector<int>, vector<pair<int, int>>> contributions;
         auto assignments_size = assignments.values.size();
-        auto values = last.values;
-        for (auto t = values.find_first(); t != decltype(values)::npos; t = values.find_first()) {
-            values.reset(t);
+        for (auto t : last.values) {
             assignments.values.push_back({{last.v, unsigned(t)}, true, 0, int(last.count)});
             _entries = {{_tally ? tally_key(assignments) : vector<int>{}, -1}};
             add_contributions(assignments, assignments_size, contributions);
@@ -889,8 +886,7 @@ auto HomomorphismSearcher::split_into_components(
             row |= model.pattern_in_neighbour_row(v);
             row &= unvisited;
             unvisited.intersect_with_complement(row);
-            for (auto w = row.find_first(); w != decltype(row)::npos; w = row.find_first()) {
-                row.reset(w);
+            for (auto w : row) {
                 component[w] = n_components;
                 todo.push_back(w);
             }
@@ -1257,13 +1253,8 @@ auto HomomorphismSearcher::split_into_components(
                         if (-1 != t)
                             values.reset(t);
                 auto d = values.count();
-                if (set_values) {
-                    set_values->emplace_back();
-                    for (auto t = values.find_first(); t != decltype(values)::npos; t = values.find_first()) {
-                        values.reset(t);
-                        set_values->back().push_back(t);
-                    }
-                }
+                if (set_values)
+                    set_values->emplace_back(values.begin(), values.end());
                 if (d < free_set.vertices.size())
                     return false;
                 ways *= distinct_count(free_set.vertices.size(), d);
