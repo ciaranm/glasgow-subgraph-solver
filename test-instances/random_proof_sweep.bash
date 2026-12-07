@@ -63,9 +63,14 @@ for loops in "" "--loops 0.3"; do
         # Non-injective decision on a loopy target concludes in TargetLoopShortcutStep without
         # searching, and once wrote an empty proof for it; counting skips that shortcut, so the
         # second arm exercises non-injective search proper.
+        #
+        # The --cliques arms drive the hom-clique colour bound, including colour classes of a
+        # single target vertex (#143), and --cliques-on-supplementals its supplemental-graph form.
         for opts in "" "--induced" "--count-solutions" "--induced --count-solutions" "--distance3" \
                 "--locally-injective" "--locally-injective --count-solutions" "--locally-injective --induced --count-solutions" \
-                "--noninjective" "--noninjective --count-solutions"; do
+                "--noninjective" "--noninjective --count-solutions" \
+                "--cliques" "--cliques --induced --count-solutions" "--cliques --cliques-on-supplementals" \
+                "--cliques --locally-injective --count-solutions" "--cliques --noninjective --count-solutions"; do
             checked=$((checked + 1))
             proof="${workdir}/rps_proof_${seed}_${checked}"
 

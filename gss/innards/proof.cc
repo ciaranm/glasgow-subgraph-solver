@@ -740,7 +740,10 @@ auto Proof::colour_bound(const vector<vector<int>> & ccs) -> void
     *_imp->proof_stream << "pol ";
 
     for (auto & cc : ccs) {
-        if (cc.size() == 1)
+        // A singleton colour class is a single 0/1 variable in the clique solver's own model,
+        // so it contributes at most one for free. In the homomorphism clique proof it is the sum
+        // of x_q_c over the pattern clique, and its at-most-one still has to be derived (#143).
+        if (cc.size() == 1 && ! _imp->doing_hom_colour_proof)
             continue;
 
         if (_imp->doing_hom_colour_proof) {
