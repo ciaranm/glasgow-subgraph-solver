@@ -21,41 +21,47 @@ namespace gss::innards
     {
         auto & graph_rows = pattern ? graphs.pattern_graph_rows : graphs.target_graph_rows;
 
-        vector<vector<unsigned>> path_counts(size, vector<unsigned>(size, 0));
+        // For each source s, count the walks s -- c -- t (with c = s or t = c allowed too when
+        // at_most), into a counter that is reset through the list of what it touched, so the
+        // cost is the number of walks rather than size squared. Unless directed only t <= s is
+        // counted, and the pair is then marked both ways. Walks back to s itself count as well,
+        // so this sets the same diagonal bits the size-squared version did.
+        vector<unsigned> count(size, 0);
+        vector<unsigned> touched;
+        touched.reserve(size);
 
-        // count number of paths from w to v (unless directed, only w >= v, so not v to w)
-        for (unsigned v = 0; v < size; ++v) {
-            auto nv = graph_rows[v * max_graphs + 0];
+        for (unsigned s = 0; s < size; ++s) {
+            auto ns = graph_rows[s * max_graphs + 0];
             if (at_most)
-                nv.set(v);
-            for (auto c = nv.find_first(); c != decltype(nv)::npos; c = nv.find_first()) {
-                nv.reset(c);
+                ns.set(s);
+            for (auto c = ns.find_first(); c != decltype(ns)::npos; c = ns.find_first()) {
+                ns.reset(c);
                 auto nc = graph_rows[c * max_graphs + 0];
                 if (at_most)
                     nc.set(c);
-                for (auto w = nc.find_first(); w != decltype(nc)::npos && (directed ? true : w <= v); w = nc.find_first()) {
-                    nc.reset(w);
-                    ++path_counts[v][w];
+                for (auto t = nc.find_first(); t != decltype(nc)::npos && (directed ? true : t <= s); t = nc.find_first()) {
+                    nc.reset(t);
+                    if (0 == count[t]++)
+                        touched.push_back(t);
                 }
             }
-        }
 
-        for (unsigned v = 0; v < size; ++v) {
-            for (unsigned w = (directed ? 0 : v); w < size; ++w) {
-                if (at_most && v == w)
-                    graph_rows[v * max_graphs + idx].set(w);
-                else {
-                    // unless directed, w to v, not v to w, see above
-                    unsigned path_count = path_counts[w][v];
+            if (at_most)
+                graph_rows[s * max_graphs + idx].set(s);
+
+            for (auto t : touched) {
+                if (! (at_most && t == s)) {
                     for (unsigned p = 1; p <= number_of_exact_path_graphs; ++p) {
-                        if (path_count >= p) {
-                            graph_rows[v * max_graphs + idx + p - 1].set(w);
+                        if (count[t] >= p) {
+                            graph_rows[t * max_graphs + idx + p - 1].set(s);
                             if (! directed)
-                                graph_rows[w * max_graphs + idx + p - 1].set(v);
+                                graph_rows[s * max_graphs + idx + p - 1].set(t);
                         }
                     }
                 }
+                count[t] = 0;
             }
+            touched.clear();
         }
 
         if (pattern)
