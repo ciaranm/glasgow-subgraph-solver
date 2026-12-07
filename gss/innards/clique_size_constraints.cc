@@ -59,9 +59,7 @@ namespace
                 // take the candidate leaving the most candidates behind
                 unsigned best = 0;
                 long best_count = -1;
-                auto c = candidates;
-                for (auto u = c.find_first(); u != decltype(c)::npos; u = c.find_first()) {
-                    c.reset(u);
+                for (auto u : candidates) {
                     auto left = candidates;
                     left &= rows[u * max_graphs + g];
                     left.reset(u);
@@ -106,20 +104,16 @@ namespace
             static thread_local vector<int> include;
             if (include.size() < size)
                 include.resize(size, -1);
-            for (auto w = nv.find_first(); w != decltype(nv)::npos; w = nv.find_first()) {
-                nv.reset(w);
+            for (auto w : nv) {
                 include[w] = int(invinclude.size());
                 invinclude.push_back(int(w));
             }
             gv.emplace(int(invinclude.size()), false, false);
             for (int fi = 0; fi < int(invinclude.size()); ++fi) {
                 unsigned f = unsigned(invinclude[fi]);
-                auto nf = rows[f * max_graphs + g];
-                for (auto t = nf.find_first(); t != decltype(nf)::npos; t = nf.find_first()) {
-                    nf.reset(t);
+                for (auto t : rows[f * max_graphs + g])
                     if (f != t && include[t] != -1)
                         gv->add_edge(fi, include[t]);
-                }
             }
             for (auto w : invinclude)
                 include[w] = -1;
@@ -138,8 +132,8 @@ namespace
             gv.emplace(count, false, false);
             for (unsigned f = 0; f < size; ++f)
                 if (include[f] != -1)
-                    for (unsigned t = 0; t < size; ++t)
-                        if (f != t && include[t] != -1 && rows[f * max_graphs + g].test(t))
+                    for (auto t : rows[f * max_graphs + g])
+                        if (f != t && include[t] != -1)
                             gv->add_edge(include[f], include[t]);
         }
 
