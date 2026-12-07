@@ -249,6 +249,15 @@ heuristics in more detail in [jair/McCreeshPST18], and [cpaior/ArchibaldDHMPT19]
 restarting search algorithm. There is currently no paper describing the entire algorithm, but
 [icgt/McCreeshP020] summarises the main aspects of it.
 
+Two further search heuristics, taken from LAD2025 [artint/Solnon26], are available behind flags
+and are off by default. `--variable-ordering domwdeg` branches on the pattern vertex with the
+smallest ratio of domain size to weighted degree [ecai/BoussemartHLS04], where weights grow on the
+pattern pairs and vertices involved in each failure. `--value-saving` tries first, for each pattern
+vertex, the target vertex it had in the largest consistent partial assignment seen so far, and then
+the usual value ordering. Use value saving together with `domwdeg`: with the default variable
+ordering, every restart starts by branching on the same variables, value saving makes it pick the
+same values too, and the restarts stop diversifying the search.
+
 The clique solver (with its default configuration) is a branch and bound solver that uses a greedy
 colouring both as the bound function, and as a branching heuristic. It is based upon the "domains of
 size two first" variant described in [cp/McCreeshP14], which is in turn derived from the "MCSa1"
@@ -327,5 +336,14 @@ References
   The Glasgow Subgraph Solver: Using Constraint Programming to Tackle Hard Subgraph Isomorphism
   Problem Variants. ICGT 2020: 316-324.
   DBLP: [icgt/McCreeshP020].
+
+* **ecai/BoussemartHLS04**:
+  Frédéric Boussemart, Fred Hemery, Christophe Lecoutre, Lakhdar Sais: Boosting Systematic Search
+  by Weighting Constraints. ECAI 2004: 146-150.
+
+* [artint/Solnon26]: https://doi.org/10.1016/j.artint.2025.104474
+  **artint/Solnon26**:
+  Christine Solnon: LAD2025, a constraint-based solver for the subgraph isomorphism problem.
+  Artificial Intelligence 352: 104474 (2026). DOI: [artint/Solnon26].
 
 <!-- vim: set tw=100 spell spelllang=en : -->

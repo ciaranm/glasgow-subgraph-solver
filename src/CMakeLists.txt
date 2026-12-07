@@ -192,6 +192,14 @@ if(VERIPB_EXECUTABLE)
     # verbose proof comments (show_domains / propagated).
     gss_add_proof_test(proof_verbose ${SUB_MIN} --verbose-proofs
         ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
+    # dom/wdeg branching and value saving change only the search order, so the same
+    # derivations must verify whatever order they arrive in: a refutation with restarts
+    # (restart nogoods feed the weights) and a count without.
+    gss_add_proof_test(proof_domwdeg_value_saving_unsat ${SUB} --restarts luby --luby-constant 2
+        --variable-ordering domwdeg --value-saving --format csv
+        ${GSS_INSTANCES}/restarts_unsat_pattern.csv ${GSS_INSTANCES}/restarts_unsat_target.csv)
+    gss_add_proof_test(proof_domwdeg_value_saving_count ${SUB} --restarts none
+        --variable-ordering domwdeg --value-saving --count-solutions ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
 
     # --- Clique and common-subgraph solver proofs (optimisation, BOUNDS) ---
     gss_add_proof_test(proof_clique glasgow_clique_solver ${GSS_INSTANCES}/clique.clq)

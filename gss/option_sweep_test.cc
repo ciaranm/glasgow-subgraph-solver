@@ -124,6 +124,10 @@ namespace
                          : v == 3                     ? ValueOrdering::AntiDegree
                                                       : ValueOrdering::Random);
              }},
+            {"variable-ordering", 2, [](HomomorphismParams & p, int v) {
+                 p.variable_ordering_heuristic = (v == 0 ? VariableOrdering::Dom : VariableOrdering::DomWdeg);
+             }},
+            {"value-saving", 2, [](HomomorphismParams & p, int v) { p.value_saving = (v == 1); }},
         };
         return cols;
     }
