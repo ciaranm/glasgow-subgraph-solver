@@ -114,6 +114,8 @@ namespace
             if (! model.initialise_domains(domains, params.staged)) {
                 result.complete = true;
                 keep_complete_only_if_in_time(params, result);
+                if (params.staged)
+                    result.extra_stats.emplace_back("staged_rounds = 1");
                 model.add_extra_stats(result.extra_stats);
                 return result;
             }
@@ -140,6 +142,10 @@ namespace
             // schedule for Stage 2. Nogoods accumulated in Stage 1 persist in state.watches
             // across the transition. If Stage 1 concludes first, no supplementals are built.
             bool staging = params.staged;
+            // Under splitting, Stage 1 does not split, and gives up at its first solution
+            // (see HomomorphismSearcher::set_splitting), so it concludes only when there
+            // are none. Stage 2 splits.
+            searcher.set_splitting(! staging);
             unique_ptr<RestartsSchedule> stage1_schedule;
             if (staging)
                 stage1_schedule = make_unique<GeometricRestartsSchedule>(double(params.staged_first_round_backtracks), 1.0);
@@ -230,6 +236,7 @@ namespace
                                 d.fixed = false;
                             assignments.values.clear();
                             staging = false;
+                            searcher.set_splitting(true);
                             active_schedule = params.restarts_schedule.get();
                         }
                         break;
@@ -249,6 +256,8 @@ namespace
 
             if (params.restarts_schedule->might_restart())
                 result.extra_stats.emplace_back("restarts = " + to_string(number_of_restarts));
+            if (params.staged)
+                result.extra_stats.emplace_back("staged_rounds = " + to_string(staging ? 1 : 2));
 
             result.extra_stats.emplace_back("shape_graphs = " + to_string(model.max_graphs));
 
@@ -878,8 +887,8 @@ auto gss::solve_homomorphism_problem(
             throw UnsupportedConfiguration{"Splitting into components cannot be used with local injectivity"};
         if (params.induced)
             throw UnsupportedConfiguration{"Splitting into components cannot be used with induced mappings"};
-        if (1 != params.n_threads || params.staged || params.restarts_schedule->might_restart())
-            throw UnsupportedConfiguration{"Splitting into components needs a sequential search without restarts, use --restarts none and no --staged"};
+        if (1 != params.n_threads || params.restarts_schedule->might_restart())
+            throw UnsupportedConfiguration{"Splitting into components needs a sequential search without restarts, use --restarts none"};
         if (! params.pattern_less_constraints.empty() || ! params.target_occur_less_constraints.empty())
             throw UnsupportedConfiguration{"Splitting into components cannot be used with less-constraints"};
     }
