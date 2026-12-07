@@ -979,8 +979,8 @@ auto HomomorphismProofs::prove_no_clique(const ProcessedGraphsData & graphs, uns
         InputGraph gv(count, false, false);
         for (unsigned f = 0; f < pattern_size; ++f)
             if (include[f] != -1)
-                for (unsigned t = 0; t < pattern_size; ++t)
-                    if (f != t && include[t] != -1 && graphs.pattern_graph_rows[f * max_graphs + g].test(t))
+                for (auto t : graphs.pattern_graph_rows[f * max_graphs + g])
+                    if (f != t && include[t] != -1)
                         gv.add_edge(include[f], include[t]);
 
         CliqueParams clique_params;
