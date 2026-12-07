@@ -32,7 +32,6 @@ apart matters:
 | `--staged` with threads | Staged solving requires sequential search, use `--threads 1` |
 | threads without restarts | Threaded search requires restarts |
 | proof logging with threads | Proof logging cannot yet be used with threads |
-| proof logging with clique detection | …with clique detection, use `--no-clique-detection` |
 | proof logging with less-constraints | …with less-constraints |
 | proof logging on a labelled pattern | …on labelled graphs |
 | more than 8 graph pairs (`--n-exact-path-graphs` too large, with `--distance3` and `--k4`) | Supplemental graphs won't fit in the chosen bitset size |
@@ -55,7 +54,7 @@ place to look. `has_loops` means *either* graph has a self-loop.
 | whole-instance degree sequence | fully injective | |
 | clique-size constraints (`--cliques`) | fully injective, **or** no loops | #91 |
 | …on supplementals | as above, and not non-injective | #91 |
-| clique detection (`--clique-detection`) | not counting, no proof, and fully injective **or** a loopless target | #94 |
+| clique detection (`--clique-detection`) | not counting, and fully injective **or** a loopless target | #94 |
 | nogood recording | `--staged`, or the restart schedule might restart | nothing consults a nogood without a restart |
 
 Two conditions recur, and it is worth seeing why they are the same argument twice. Both the
