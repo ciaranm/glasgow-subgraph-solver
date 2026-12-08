@@ -66,11 +66,15 @@ for loops in "" "--loops 0.3"; do
         #
         # The --cliques arms drive the hom-clique colour bound, including colour classes of a
         # single target vertex (#143), and --cliques-on-supplementals its supplemental-graph form.
+        #
+        # The other arms use the default search (dom/wdeg, with value saving when deciding);
+        # the --variable-ordering dom arms keep the older smallest-domain-first ordering covered.
         for opts in "" "--induced" "--count-solutions" "--induced --count-solutions" "--distance3" \
                 "--locally-injective" "--locally-injective --count-solutions" "--locally-injective --induced --count-solutions" \
                 "--noninjective" "--noninjective --count-solutions" \
                 "--cliques" "--cliques --induced --count-solutions" "--cliques --cliques-on-supplementals" \
-                "--cliques --locally-injective --count-solutions" "--cliques --noninjective --count-solutions"; do
+                "--cliques --locally-injective --count-solutions" "--cliques --noninjective --count-solutions" \
+                "--variable-ordering dom --no-value-saving" "--variable-ordering dom --count-solutions"; do
             checked=$((checked + 1))
             proof="${workdir}/rps_proof_${seed}_${checked}"
 
@@ -114,10 +118,12 @@ for loops in "" "--loops 0.3"; do
         # that conclude in Stage 1 exercise the no-supplemental, smaller-proof path. The
         # transition is a restart, so the counting arms check that an enumeration proof
         # survives one, as do the arms that count under a restart schedule: a restart after
-        # every backtrack (geometric 1 x 1) or Luby with unit 1, mostly mid-enumeration.
+        # every backtrack (geometric 1 x 1) or Luby with unit 1, mostly mid-enumeration, the
+        # latter also with value saving (off by default when counting).
         for opts in "--staged" "--induced --staged" "--staged --count-solutions" "--induced --staged --count-solutions" \
                 "--count-solutions --restarts geometric --geometric-constant 1 --geometric-multiplier 1" \
-                "--induced --count-solutions --restarts luby --luby-constant 1"; do
+                "--induced --count-solutions --restarts luby --luby-constant 1" \
+                "--count-solutions --restarts luby --luby-constant 1 --value-saving"; do
             checked=$((checked + 1))
             proof="${workdir}/rps_proof_${seed}_${checked}"
             budget=""; [[ "${opts}" == *--staged* ]] && budget="--staged-first-round-backtracks 2"

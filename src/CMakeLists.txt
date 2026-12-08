@@ -195,12 +195,19 @@ if(VERIPB_EXECUTABLE)
         ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
     # dom/wdeg branching and value saving change only the search order, so the same
     # derivations must verify whatever order they arrive in: a refutation with restarts
-    # (restart nogoods feed the weights) and a count without.
+    # (restart nogoods feed the weights) and a count without. Both are on by default when
+    # deciding (value saving is off by default when counting), so these spell them out, and
+    # the dom tests keep the older smallest-domain-first ordering covered.
     gss_add_proof_test(proof_domwdeg_value_saving_unsat ${SUB} --restarts luby --luby-constant 2
         --variable-ordering domwdeg --value-saving --format csv
         ${GSS_INSTANCES}/restarts_unsat_pattern.csv ${GSS_INSTANCES}/restarts_unsat_target.csv)
     gss_add_proof_test(proof_domwdeg_value_saving_count ${SUB} --restarts none
         --variable-ordering domwdeg --value-saving --count-solutions ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
+    gss_add_proof_test(proof_dom_unsat ${SUB} --restarts luby --luby-constant 2
+        --variable-ordering dom --no-value-saving --format csv
+        ${GSS_INSTANCES}/restarts_unsat_pattern.csv ${GSS_INSTANCES}/restarts_unsat_target.csv)
+    gss_add_proof_test(proof_dom_count ${SUB} --variable-ordering dom --count-solutions
+        ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
 
     # --- The clique-detection shortcut ---
     # A clique pattern goes to the clique solver, whose proof runs over "target vertex is
