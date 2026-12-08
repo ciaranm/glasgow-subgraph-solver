@@ -4,7 +4,8 @@
 # document shows it (test-instances/split/worked_example_pinned.render). The value ordering
 # is fixed, because the default one is random, and standard libraries turn the same random
 # numbers into different choices, so the statement's alternatives would come out in a
-# different order on different platforms.
+# different order on different platforms. The variable ordering is fixed too, so that the
+# document's example does not change whenever the default heuristic does.
 #
 # Usage:
 #   split_worked_example.bash <solver> <count_statement> <workdir>
@@ -22,7 +23,7 @@ workdir="$3"
 mkdir -p "${workdir}" || exit 1
 dir="$(dirname "$0")/split"
 
-out=$("${solver}" --count-solutions --value-ordering none --split-components 1000 --split-statement "${workdir}/pinned.stmt" \
+out=$("${solver}" --count-solutions --value-ordering none --variable-ordering dom --split-components 1000 --split-statement "${workdir}/pinned.stmt" \
     --format csv "${dir}/worked_example_pinned_pattern.csv" "${dir}/worked_example_pinned_target.csv") || exit 1
 if ! echo "${out}" | grep -q '^solution_count = 28$'; then
     echo "expected 28 solutions:"

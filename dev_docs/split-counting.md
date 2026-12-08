@@ -83,10 +83,11 @@ The files are `test-instances/split/worked_example_*.csv`, the `pinned` pair fix
 by vertex labels. `test-instances/split_worked_example.bash` (ctest `split_worked_example`)
 checks the count and the rendering above, and `split_proof_sweep` checks the whole
 instance's proof. To run it by hand, with the value ordering fixed, since the default one is
-random and differs between standard libraries:
+random and differs between standard libraries, and the variable ordering fixed too, so that
+the example does not move when the default heuristic changes:
 
 ```shell session
-$ ./build/glasgow_subgraph_solver --count-solutions --value-ordering none --split-components 1000 \
+$ ./build/glasgow_subgraph_solver --count-solutions --value-ordering none --variable-ordering dom --split-components 1000 \
     --split-statement pinned.stmt --format csv test-instances/split/worked_example_pinned_{pattern,target}.csv
 $ ./build/count_statement --render --format csv --pattern test-instances/split/worked_example_pinned_pattern.csv \
     --target test-instances/split/worked_example_pinned_target.csv pinned.stmt
