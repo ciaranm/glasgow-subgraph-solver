@@ -511,19 +511,17 @@ namespace
 {
     // Lemmas "node m's gate implies a fact about vertex v", each by one hinted RUP, built
     // per node bottom up: from a cube's forward row, from one child's lemma for an and, or
-    // from every child's lemma for an or. A fact is y_v_w ("is"), ~y_v_w ("not"), or "v is
-    // at none of these values" ("outside", with the values as a set by number).
+    // from every child's lemma for an or. A fact is y_v_w ("is") or ~y_v_w ("not").
     class VertexLemmas
     {
     public:
         enum class Fact
         {
             Is,
-            Not,
-            Outside
+            Not
         };
 
-        // the fact, the vertex, and the value or the set of values
+        // the fact, the vertex, and the value
         using Key = tuple<Fact, int, int>;
 
     private:
@@ -531,9 +529,6 @@ namespace
         const CountingStatement & _statement;
         const vector<long> & _forward;
         const vector<long> & _y_at_most_one;
-        int _target_size;
-        vector<vector<int>> _value_sets;
-        map<vector<int>, int> _value_set_numbers;
 
         // how each (node, fact) is refuted: -1 a cube, -2 an or, -3 not at all, or the child
         // an and uses
@@ -544,22 +539,12 @@ namespace
         vector<pair<long, vector<long>>> lemmas_and_hints;
 
         VertexLemmas(Proof & proof, const CountingStatement & statement, const vector<long> & forward,
-            const vector<long> & y_at_most_one, int target_size) :
+            const vector<long> & y_at_most_one) :
             _proof(proof),
             _statement(statement),
             _forward(forward),
-            _y_at_most_one(y_at_most_one),
-            _target_size(target_size)
+            _y_at_most_one(y_at_most_one)
         {
-        }
-
-        // v is at none of these values, which must be sorted
-        auto outside(int v, const vector<int> & values) -> Key
-        {
-            auto [it, inserted] = _value_set_numbers.emplace(values, _value_sets.size());
-            if (inserted)
-                _value_sets.push_back(values);
-            return Key{Fact::Outside, v, it->second};
         }
 
         auto supports(const Key & key, int value) const -> bool
@@ -568,7 +553,6 @@ namespace
             switch (fact) {
             case Fact::Is: return value == w;
             case Fact::Not: return value != w;
-            case Fact::Outside: return ! std::ranges::binary_search(_value_sets[w], value);
             }
             return false;
         }
@@ -580,11 +564,6 @@ namespace
             switch (fact) {
             case Fact::Is: result += " 1 " + y(v, w); break;
             case Fact::Not: result += " 1 ~" + y(v, w); break;
-            case Fact::Outside:
-                for (int value = 0; value < _target_size; ++value)
-                    if (! std::ranges::binary_search(_value_sets[w], value))
-                        result += " 1 " + y(v, value);
-                break;
             }
             return result + " >= 1";
         }
@@ -974,10 +953,11 @@ auto SplitProof::finish_tagged(int root, long root_line) -> void
     if (! scratch.empty())
         proof.emit_proof_directive("del id" + ids(scratch) + " ;");
 
-    // For each or, each child's lemma about the vertex that tells the children apart, and
-    // for a child at none of the others' values, that it is at none of them one by one.
+    // For each or, each child's lemma about the vertex that tells the children apart: that it
+    // is at the child's value, or for a child at none of the others' values, that it is not at
+    // each of them. (Not "it is at one of the rest", which would name most of the target.)
     proof.emit_proof_directive("% what each or's children do to the vertex that tells them apart");
-    VertexLemmas lemmas(proof, statement, forward, y_at_most_one, _imp->target_size);
+    VertexLemmas lemmas(proof, statement, forward, y_at_most_one);
     map<int, vector<long>> vertex_lemma;
     map<int, vector<vector<long>>> not_lemmas;
     map<int, vector<int>> named_values;
@@ -995,7 +975,7 @@ auto SplitProof::finish_tagged(int root, long root_line) -> void
             if (-1 != values[j])
                 vertex_lemma[i].push_back(lemmas.get(c, {VertexLemmas::Fact::Is, v, values[j]}));
             else {
-                vertex_lemma[i].push_back(lemmas.get(c, lemmas.outside(v, named)));
+                vertex_lemma[i].push_back(0);
                 for (auto & value : named)
                     not_lemmas[i].back().push_back(lemmas.get(c, {VertexLemmas::Fact::Not, v, value}));
             }
@@ -1004,7 +984,9 @@ auto SplitProof::finish_tagged(int root, long root_line) -> void
 
     // The tagged formula's own rows: the root is active, and each active or has exactly
     // one tag. (The rest are already the definitions' rows.) The at-most-one is one
-    // cutting planes step, over each tag's child's lemma and the at-most-one on the vertex.
+    // cutting planes step, over each tag's child's lemma and the at-most-one on the vertex,
+    // weakened to these values. If one child is at none of the others' values, its tag
+    // excludes each of theirs, and another step adds it in.
     proof.emit_proof_directive("% the root is active, and each active or has exactly one tag");
     auto root_active = proof.emit_proof_line("rup 1 " + a(root) + " >= 1 : ~ " + to_string(root_line) + " " + to_string(root_one) + " ;");
     proof.emit_proof_directive("core id " + to_string(root_active) + " ;");
@@ -1021,27 +1003,43 @@ auto SplitProof::finish_tagged(int root, long root_line) -> void
 
         auto & [v, values] = _imp->separators.at(i);
         auto & named = named_values.at(i);
-        string sum = "pol";
-        bool rest = false;
-        for (unsigned j = 0; j < children.size(); ++j) {
-            string tag_row = "1 ~" + t(i, j);
-            if (-1 != values[j])
-                tag_row += " 1 " + y(v, values[j]);
-            else {
-                rest = true;
-                for (int value = 0; value < _imp->target_size; ++value)
-                    if (! std::ranges::binary_search(named, value))
-                        tag_row += " 1 " + y(v, value);
-            }
-            auto line = proof.emit_proof_line("rup " + tag_row + " >= 1 : ~ " + to_string(tag_child[i][j]) + " " + to_string(vertex_lemma[i][j]) + " ;");
-            sum += " " + to_string(line) + (0 == j ? "" : " +");
+        auto k = named.size();
+        optional<unsigned> rest;
+        map<int, long> tag_rows;
+        for (unsigned j = 0; j < children.size(); ++j)
+            if (-1 == values[j])
+                rest = j;
+            else
+                tag_rows.emplace(values[j], proof.emit_proof_line("rup 1 ~" + t(i, j) + " 1 " + y(v, values[j]) + " >= 1 : ~ " + to_string(tag_child[i][j]) + " " + to_string(vertex_lemma[i][j]) + " ;"));
+
+        long at_most_one_tag = 0;
+        if (k >= 2) {
+            string at_most = "ia";
+            for (auto & value : named)
+                at_most += " 1 ~" + y(v, value);
+            string sum = "pol " + to_string(proof.emit_proof_line(at_most + " >= " + to_string(k - 1) + " : " + to_string(y_at_most_one[v]) + " ;"));
+            for (auto & [_, line] : tag_rows)
+                sum += " " + to_string(line) + " +";
+            at_most_one_tag = proof.emit_proof_line(sum + " ;");
         }
-        sum += " " + to_string(y_at_most_one[v]) + " +";
-        if (! rest)
-            for (int value = 0; value < _imp->target_size; ++value)
-                if (! std::ranges::binary_search(named, value))
-                    sum += " " + y(v, value) + " w";
-        proof.emit_proof_directive("core id " + to_string(proof.emit_proof_line(sum + " ;")) + " ;");
+        if (rest) {
+            vector<long> pairs;
+            for (unsigned j = 0; j < children.size(); ++j)
+                if (j != *rest) {
+                    auto which = std::ranges::lower_bound(named, values[j]) - named.begin();
+                    pairs.push_back(proof.emit_proof_line("rup 1 ~" + t(i, *rest) + " 1 ~" + t(i, j) + " >= 1 : ~ " +
+                        to_string(tag_child[i][*rest]) + " " + to_string(not_lemmas[i][*rest][which]) + " " + to_string(tag_rows.at(values[j])) + " ;"));
+                }
+            if (pairs.size() >= 2) {
+                string sum = "pol " + to_string(at_most_one_tag) + " " + to_string(k - 1) + " *";
+                for (auto & line : pairs)
+                    sum += " " + to_string(line) + " +";
+                at_most_one_tag = proof.emit_proof_line(sum + " " + to_string(k) + " d ;");
+            }
+            else
+                at_most_one_tag = pairs.at(0);
+        }
+        proof.emit_proof_directive("core id " + to_string(at_most_one_tag) + " ;");
     }
 
     // Everything else goes. Each deletion is checked, with a one-line subproof.
@@ -1064,7 +1062,12 @@ auto SplitProof::finish_tagged(int root, long root_line) -> void
                 hints = not_lemmas[i][j];
             for (unsigned k = 0; k < values.size(); ++k)
                 if (k != j) {
-                    hints.push_back(vertex_lemma[i][k]);
+                    if (-1 == values[k]) {
+                        auto & named = named_values.at(i);
+                        hints.push_back(not_lemmas[i][k][std::ranges::lower_bound(named, values[j]) - named.begin()]);
+                    }
+                    else
+                        hints.push_back(vertex_lemma[i][k]);
                     hints.push_back(tag_child[i][k]);
                 }
             hints.push_back(at_least_one_tag[i]);
