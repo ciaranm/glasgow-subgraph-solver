@@ -420,8 +420,12 @@ At the end, the proof does the following:
    one of the others, and one cutting planes step with the at-most-one over `y` does the rest.
    On a large sparse target that is most of the values, and it makes every adjacency row
    headed by one, and every injectivity pair with one, immediate. The other adjacency rows
-   are each a RUP from the root. Injectivity goes a pair at a time, for the vertices that
-   some solution puts at that value, then summed into the at-most-ones. It then swaps the `x`
+   each follow from the root. Injectivity goes a pair at a time, for the vertices that
+   some solution puts at that value, then summed into the at-most-ones. Both of these are
+   hinted RUPs (`RowRefuter`): for each `or` with many children, and each pattern vertex and
+   value, a lemma says which of the children can put the vertex there, and the hints for a
+   row then only go through those. A row that would need too many hints is left to an
+   unhinted RUP. It then swaps the `x`
    variables for the statement's `y` in the preserved set.
 2. **Activity and tags.** It defines activity and tags from the gates, top down, and adds
    them to the preserved set:
@@ -447,8 +451,9 @@ At the end, the proof does the following:
    - The activity variables and the gates then leave the preserved set, and the gates'
      definitions go with witnesses.
 
-Apart from the root's own consequences in step 1, every RUP in the ending is hinted, so no
-step propagates over the whole database. That matters most for deletions of the input's rows:
+Nearly every RUP in the ending is hinted, so few steps propagate over the whole database: the
+exceptions are in step 1, one per pattern vertex for the unused values, the at-least-ones over
+`x`, and the rows that would need too many hints. That matters most for deletions of the input's rows:
 they are often the reasons for what VeriPB has propagated at the root, and after deleting a
 reason, the next unhinted RUP rebuilds all of that from nothing. With the
 deletions left to unhinted RUP, this part of the check takes 9.3 hours on si4_r001_m200.09,
