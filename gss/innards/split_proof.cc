@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -661,6 +662,354 @@ namespace
     };
 }
 
+namespace
+{
+    // Finds, for a row of the input, the gates' rows that show it follows from the root: given
+    // that p is at t, and that q is somewhere the row does not allow, every way of satisfying
+    // the statement is ruled out. Checking a row by propagating from the root visits the whole
+    // statement every time, and there are many rows. Instead, for each or with many children,
+    // and each p and t, one lemma says which few of its children put p at t, and after that
+    // each row only has to look at those.
+    class RowRefuter
+    {
+    public:
+        // an or is worth a lemma if it rules out at least this many children
+        static constexpr int worth_a_lemma = 4;
+        // with more hints than this, it is as well to let VeriPB propagate
+        static constexpr unsigned too_many_hints = 1000;
+
+    private:
+        Proof & _proof;
+        const CountingStatement & _statement;
+        const vector<long> & _forward;
+        const vector<long> & _y_at_most_one;
+        const vector<vector<long>> & _y_implies_x;
+        const vector<vector<long>> & _x_implies_y;
+        // for a distinct node and a position among its sub-gates, the sub-gate's forward row
+        const std::function<auto(int, int)->long> _sub_gate_forward;
+        int _root;
+        long _root_line;
+
+        struct Survivors
+        {
+            long line;
+            vector<int> children;
+        };
+        map<tuple<int, int, int>, Survivors> _survivors;
+
+        // the row being refuted: p is at t, and q is either at t too, or at none of permitted
+        int _p = 0, _t = 0, _q = 0;
+        const vector<char> * _permitted = nullptr;
+
+        // For each node, whether it is refuted, which child or vertex does it, and whether its
+        // hints are out yet: valid if the stamp is the current one.
+        enum class How : char
+        {
+            No,
+            ByP,
+            ByQ,
+            ByBoth,
+            ByChild,
+            ByChildren
+        };
+        vector<unsigned> _stamp, _emitted;
+        vector<How> _how;
+        vector<int> _which;
+        unsigned _now = 0;
+        unsigned _visited = 0;
+        bool _need_p_at_most_one = false;
+        vector<long> _hints;
+
+        auto value_in_cube(const CountingNode & node, int v) const -> int
+        {
+            for (auto & [u, t] : node.assignment)
+                if (u == v)
+                    return t;
+            return -1;
+        }
+
+        auto q_ruled_out_at(int value) const -> bool
+        {
+            return _permitted ? (*_permitted)[value] : value != _t;
+        }
+
+        auto children_to_refute(int n) const -> const vector<int> &
+        {
+            auto s = _survivors.find({n, _p, _t});
+            return s == _survivors.end() ? _statement.nodes[n].children : s->second.children;
+        }
+
+        auto refuted(int n) -> bool
+        {
+            if (_stamp[n] == _now)
+                return _how[n] != How::No;
+            if (++_visited > 4 * too_many_hints)
+                return false;
+            auto & node = _statement.nodes[n];
+            auto how = How::No;
+            int which = -1;
+            switch (node.kind) {
+            case CountingNodeKind::Cube:
+                if (auto at = value_in_cube(node, _p); at != -1 && at != _t)
+                    how = How::ByP;
+                else if (auto at = value_in_cube(node, _q); at != -1 && q_ruled_out_at(at)) {
+                    how = How::ByQ;
+                    which = at;
+                }
+                break;
+            case CountingNodeKind::Distinct: {
+                auto position = [&](int v) -> int {
+                    auto where = std::ranges::find(node.variables, v);
+                    return where == node.variables.end() ? -1 : where - node.variables.begin();
+                };
+                auto p_at = position(_p), q_at = position(_q);
+                auto t_at = std::ranges::find(node.values, _t);
+                if (p_at != -1 && t_at == node.values.end()) {
+                    how = How::ByP;
+                    which = p_at;
+                }
+                else if (q_at != -1 && std::ranges::all_of(node.values, [&](int u) { return q_ruled_out_at(u); })) {
+                    how = How::ByQ;
+                    which = q_at;
+                }
+                else if (p_at != -1 && q_at != -1 && ! _permitted) {
+                    how = How::ByBoth;
+                    which = node.variables.size() + (t_at - node.values.begin());
+                }
+            } break;
+            case CountingNodeKind::And:
+                for (bool cubes : {true, false})
+                    for (auto & c : node.children)
+                        if (how == How::No && cubes == (_statement.nodes[c].kind == CountingNodeKind::Cube) && refuted(c)) {
+                            how = How::ByChild;
+                            which = c;
+                        }
+                break;
+            case CountingNodeKind::Or:
+                if (std::ranges::all_of(children_to_refute(n), [&](int c) { return refuted(c); }))
+                    how = How::ByChildren;
+                break;
+            }
+            _stamp[n] = _now;
+            _how[n] = how;
+            _which[n] = which;
+            return how != How::No;
+        }
+
+        auto hint(int n) -> void
+        {
+            if (_emitted[n] == _now)
+                return;
+            _emitted[n] = _now;
+            auto & node = _statement.nodes[n];
+            auto distinct = node.kind == CountingNodeKind::Distinct;
+            switch (_how[n]) {
+            case How::No: throw ProofError{"hinting a node that is not refuted"};
+            case How::ByP:
+                _need_p_at_most_one = true;
+                if (distinct)
+                    _hints.push_back(_sub_gate_forward(n, _which[n]));
+                break;
+            case How::ByQ:
+                if (_permitted) {
+                    if (distinct)
+                        for (auto & u : node.values)
+                            _hints.push_back(_y_implies_x[_q][u]);
+                    else
+                        _hints.push_back(_y_implies_x[_q][_which[n]]);
+                }
+                if (distinct)
+                    _hints.push_back(_sub_gate_forward(n, _which[n]));
+                break;
+            case How::ByBoth:
+                _hints.push_back(_sub_gate_forward(n, _which[n]));
+                break;
+            case How::ByChild:
+                hint(_which[n]);
+                break;
+            case How::ByChildren:
+                for (auto & c : children_to_refute(n))
+                    hint(c);
+                if (auto s = _survivors.find({n, _p, _t}); s != _survivors.end()) {
+                    _hints.push_back(s->second.line);
+                    return;
+                }
+                break;
+            }
+            _hints.push_back(_forward[n]);
+        }
+
+    public:
+        vector<pair<long, vector<long>>> lemmas_and_hints;
+
+        RowRefuter(Proof & proof, const CountingStatement & statement, const vector<long> & forward,
+            const vector<long> & y_at_most_one, const vector<vector<long>> & y_implies_x, const vector<vector<long>> & x_implies_y,
+            std::function<auto(int, int)->long> sub_gate_forward, int root, long root_line) :
+            _proof(proof),
+            _statement(statement),
+            _forward(forward),
+            _y_at_most_one(y_at_most_one),
+            _y_implies_x(y_implies_x),
+            _x_implies_y(x_implies_y),
+            _sub_gate_forward(move(sub_gate_forward)),
+            _root(root),
+            _root_line(root_line),
+            _stamp(statement.nodes.size(), 0),
+            _emitted(statement.nodes.size(), 0),
+            _how(statement.nodes.size(), How::No),
+            _which(statement.nodes.size(), -1)
+        {
+        }
+
+        // Derive, for each or below the root with enough children, and each value of p, the
+        // lemma that if the or's gate holds and p is at that value, then so does the gate of
+        // one of the children that can put it there.
+        auto derive_survivors(int p) -> void
+        {
+            auto & nodes = _statement.nodes;
+            int size = nodes.size();
+
+            // Which values each node can give p, if it says anything about p, and for an and,
+            // which child says it. Children come before their parents.
+            vector<char> live(size, 0), says(size, 0);
+            vector<vector<int>> values(size);
+            vector<int> teller(size, -1);
+            live[_root] = 1;
+            for (int n = size - 1; n >= 0; --n)
+                if (live[n])
+                    for (auto & c : nodes[n].children)
+                        live[c] = 1;
+            for (int n = 0; n < size; ++n) {
+                if (! live[n])
+                    continue;
+                auto & node = nodes[n];
+                switch (node.kind) {
+                case CountingNodeKind::Cube:
+                    if (auto at = value_in_cube(node, p); at != -1) {
+                        says[n] = 1;
+                        values[n] = {at};
+                    }
+                    break;
+                case CountingNodeKind::Distinct:
+                    if (auto where = std::ranges::find(node.variables, p); where != node.variables.end()) {
+                        says[n] = 1;
+                        values[n] = node.values;
+                        std::ranges::sort(values[n]);
+                        teller[n] = where - node.variables.begin();
+                    }
+                    break;
+                case CountingNodeKind::And:
+                    for (auto & c : node.children)
+                        if (says[c] && ! says[n]) {
+                            says[n] = 1;
+                            values[n] = values[c];
+                            teller[n] = c;
+                        }
+                    break;
+                case CountingNodeKind::Or:
+                    if (std::ranges::all_of(node.children, [&](int c) { return says[c]; })) {
+                        says[n] = 1;
+                        for (auto & c : node.children)
+                            values[n].insert(values[n].end(), values[c].begin(), values[c].end());
+                        std::ranges::sort(values[n]);
+                        auto rest = std::ranges::unique(values[n]);
+                        values[n].erase(rest.begin(), rest.end());
+                    }
+                    break;
+                }
+            }
+
+            // A child's gate implies that p is at one of the values it can give it.
+            map<int, long> at_one_of;
+            vector<long> fresh;
+            auto derive = [&](const string & row, vector<long> hints) -> long {
+                auto line = _proof.emit_proof_line("rup " + row + " >= 1 : ~" + ids(hints) + " ;");
+                lemmas_and_hints.emplace_back(line, move(hints));
+                fresh.push_back(line);
+                return line;
+            };
+            auto at_one_of_row = [&](int c) -> long {
+                if (nodes[c].kind == CountingNodeKind::Cube)
+                    return _forward[c];
+                auto [where, inserted] = at_one_of.emplace(c, 0);
+                if (inserted) {
+                    vector<long> hints;
+                    std::set<int> seen;
+                    std::function<auto(int)->void> collect = [&](int n) {
+                        if (! seen.insert(n).second)
+                            return;
+                        switch (nodes[n].kind) {
+                        case CountingNodeKind::Cube: break;
+                        case CountingNodeKind::Distinct: hints.push_back(_sub_gate_forward(n, teller[n])); break;
+                        case CountingNodeKind::And: collect(teller[n]); break;
+                        case CountingNodeKind::Or:
+                            for (auto & d : nodes[n].children)
+                                collect(d);
+                            break;
+                        }
+                        hints.push_back(_forward[n]);
+                    };
+                    collect(c);
+                    string row = "1 ~" + g(c);
+                    for (auto & u : values[c])
+                        row += " 1 " + y(p, u);
+                    where->second = derive(row, move(hints));
+                }
+                return where->second;
+            };
+
+            for (int n = 0; n < size; ++n) {
+                auto & children = nodes[n].children;
+                if (! live[n] || nodes[n].kind != CountingNodeKind::Or || std::ssize(children) < worth_a_lemma || ! says[n])
+                    continue;
+                for (auto & t : values[n]) {
+                    vector<int> survive, out;
+                    for (auto & c : children)
+                        (std::ranges::binary_search(values[c], t) ? survive : out).push_back(c);
+                    if (std::ssize(out) < worth_a_lemma)
+                        continue;
+                    vector<long> hints{_y_at_most_one[p]};
+                    for (auto & c : out)
+                        hints.push_back(at_one_of_row(c));
+                    hints.push_back(_forward[n]);
+                    string row = "1 ~" + g(n) + " 1 ~" + y(p, t);
+                    for (auto & c : survive)
+                        row += " 1 " + g(c);
+                    auto line = derive(row, move(hints));
+                    _survivors.emplace(tuple{n, p, t}, Survivors{line, move(survive)});
+                }
+            }
+            if (! fresh.empty())
+                _proof.emit_proof_directive("core id" + ids(fresh) + " ;");
+        }
+
+        // The rows that rule out p being at t with q at t too, or if permitted is given, with
+        // q at none of the values it marks, or nullopt if VeriPB is best left to find them.
+        auto hints_for(int p, int t, int q, const vector<char> * permitted) -> optional<string>
+        {
+            _p = p;
+            _t = t;
+            _q = q;
+            _permitted = permitted;
+            ++_now;
+            _visited = 0;
+            _need_p_at_most_one = false;
+            _hints.clear();
+            if (! refuted(_root) || _visited > 4 * too_many_hints)
+                return std::nullopt;
+            hint(_root);
+            if (_hints.size() > too_many_hints)
+                return std::nullopt;
+            string result = " " + to_string(_x_implies_y[p][t]);
+            if (_need_p_at_most_one)
+                result += " " + to_string(_y_at_most_one[p]);
+            if (! permitted)
+                result += " " + to_string(_x_implies_y[q][t]) + " " + to_string(_y_at_most_one[q]);
+            return result + ids(_hints) + " " + to_string(_root_line);
+        }
+    };
+}
+
 auto SplitProof::finish(int root) -> void
 {
     _imp->writer->finish(root);
@@ -713,22 +1062,43 @@ auto SplitProof::finish(int root) -> void
     // often the reasons for what VeriPB has propagated at the root, so if it had to propagate
     // for each, it would first have to start again from nothing for most of them.
     proof.emit_proof_directive("% the root implies adjacency");
-    for (auto & [p, t, label] : _imp->hom_proofs->model_adjacency_labels())
+    for (auto & [p, t, _, label] : _imp->hom_proofs->model_adjacency_labels())
         if (! used[p].contains(t)) {
             proof.begin_deletion_subproof("del id " + label + " : : subproof");
             proof.emit_proof_line("rup >= 1 : -1 " + to_string(unused_line[p]) + " ;");
             proof.emit_proof_directive("qed : -1 ;");
         }
 
-    // Every other adjacency row goes by unit propagation from the root: under the negated
-    // row, every cube that puts its first vertex where the row says has its second vertex
-    // somewhere the row rules out.
-    for (auto & [p, t, label] : _imp->hom_proofs->model_adjacency_labels())
-        if (used[p].contains(t))
-            proof.emit_proof_directive("del id " + label + " ;");
+    // Every other adjacency row follows from the root: under the negated row, every cube that
+    // puts its first vertex where the row says has its second vertex somewhere the row rules
+    // out. The ones left to unhinted propagation go last, for the reason above.
+    RowRefuter refuter(proof, _imp->statement, _imp->forward, _imp->y_at_most_one, _imp->y_implies_x, _imp->x_implies_y, [&](int node, int position) { return _imp->sub_gates[_imp->distinct_sub_gates.at(node).at(position)].forward; }, root, root_line);
+    for (int p = 0; p < n; ++p)
+        refuter.derive_survivors(p);
+
+    vector<string> unhinted;
+    vector<char> permitted(_imp->target_size, 0);
+    for (auto & [p, t, q, label] : _imp->hom_proofs->model_adjacency_labels())
+        if (used[p].contains(t)) {
+            auto & values = _imp->hom_proofs->model_adjacency_permitted(p, q, t);
+            for (auto & u : values)
+                permitted[u] = 1;
+            auto hints = refuter.hints_for(p, t, q, &permitted);
+            for (auto & u : values)
+                permitted[u] = 0;
+            if (! hints) {
+                unhinted.push_back(label);
+                continue;
+            }
+            proof.begin_deletion_subproof("del id " + label + " : : subproof");
+            proof.emit_proof_line("rup >= 1 : -1" + *hints + " ;");
+            proof.emit_proof_directive("qed : -1 ;");
+        }
+    for (auto & label : unhinted)
+        proof.emit_proof_directive("del id " + label + " ;");
 
     // Each injectivity row: for each pair of pattern vertices that some solution puts at t,
-    // not both at t, by unit propagation from the root. Within a cube that is immediate.
+    // not both at t, which follows from the root. Within a cube that is immediate.
     // Across the components of a split, two vertices that could both be at t are recorded at
     // t, and the split never pairs two signatures that both put a vertex there. Then recover
     // the at most one from the pairs. The other vertices are not at t, as above.
@@ -757,8 +1127,11 @@ auto SplitProof::finish(int root) -> void
 
         auto pair_label = [&](int i, int j) { return "@sp" + to_string(t) + "_" + to_string(here[i]) + "_" + to_string(here[j]); };
         for (int i = 0; i < k_here; ++i)
-            for (int j = i + 1; j < k_here; ++j)
-                proof.emit_proof_line(pair_label(i, j) + " rup 1 ~" + x(here[i], t) + " 1 ~" + x(here[j], t) + " >= 1 ;");
+            for (int j = i + 1; j < k_here; ++j) {
+                auto hints = refuter.hints_for(here[i], t, here[j], nullptr);
+                proof.emit_proof_line(pair_label(i, j) + " rup 1 ~" + x(here[i], t) + " 1 ~" + x(here[j], t) + " >= 1" +
+                    (hints ? " : ~" + *hints : string{}) + " ;");
+            }
 
         // at most one, from the pairs, a vertex at a time
         proof.emit_proof_line("@samo" + to_string(t) + "_2 pol " + pair_label(0, 1) + " ;");
@@ -776,6 +1149,11 @@ auto SplitProof::finish(int root) -> void
     }
 
     // the same steps again show that those facts follow from what is left
+    for (auto & [line, hints] : refuter.lemmas_and_hints | std::views::reverse) {
+        proof.begin_deletion_subproof("del id " + to_string(line) + " : : subproof");
+        proof.emit_proof_line("rup >= 1 : -1" + ids(hints) + " ;");
+        proof.emit_proof_directive("qed : -1 ;");
+    }
     for (int p = 0; p < n; ++p)
         if (unused_line[p]) {
             auto negated = proof.begin_deletion_subproof("del id " + to_string(unused_line[p]) + " : : subproof");

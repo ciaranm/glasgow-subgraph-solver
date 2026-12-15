@@ -389,7 +389,7 @@ auto HomomorphismProofs::emit_adjacency_constraint(int p, int q, int t, const st
         line += " 1 x" + _proof->variable_name(q, u);
     line += " >= 1 ;";
     _proof->emit_model_constraint(line);
-    _model_adjacency_labels.emplace_back(p, t, adj_label);
+    _model_adjacency_labels.emplace_back(p, t, q, adj_label);
 
     auto & adjacency = _adjacency;
     adjacency.labels.emplace(std::tuple<long, long, long, long>{0, p, q, t}, adj_label);
@@ -1344,7 +1344,12 @@ auto HomomorphismProofs::clique_shortcut_non_edge(const InputGraph & pattern, co
     return std::to_string(_proof->emit_proof_line("rup 1 ~x" + _clique_used_names[a] + " 1 ~x" + _clique_used_names[b] + " >= 1 : " + hints + " ;"));
 }
 
-auto HomomorphismProofs::model_adjacency_labels() const -> const std::vector<std::tuple<int, int, std::string>> &
+auto HomomorphismProofs::model_adjacency_permitted(int p, int q, int t) const -> const std::vector<long> &
+{
+    return _adjacency.permitted.at(std::tuple<long, long, long, long>{0, p, q, t});
+}
+
+auto HomomorphismProofs::model_adjacency_labels() const -> const std::vector<std::tuple<int, int, int, std::string>> &
 {
     return _model_adjacency_labels;
 }
