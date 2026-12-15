@@ -89,6 +89,45 @@ auto HomomorphismProofs::materialise_adjacency_for(int p, int t) -> void
         _proof->emit_proof_directive("setlvl " + std::to_string(_proof->active_level()) + ";");
 }
 
+auto HomomorphismProofs::materialise_adjacency_between(int p, int q, int t) -> void
+{
+    // only one is kept for each head, unless elision is off, or there are extra shapes
+    vector<std::tuple<long, long, long, long>> keys;
+    if (auto it = _pending_by_antecedent.find(pair<int, int>{p, t}); it != _pending_by_antecedent.end())
+        for (auto & key : it->second)
+            if (std::get<2>(key) == q && _pending_supplementals.contains(key))
+                keys.push_back(key);
+    bool emitted_any = false;
+    for (auto & key : keys)
+        emitted_any = materialise_one(key) || emitted_any;
+    if (emitted_any && _proof->active_level() != 0)
+        _proof->emit_proof_directive("setlvl " + std::to_string(_proof->active_level()) + ";");
+}
+
+auto HomomorphismProofs::enough_neighbours(int g, int p, const std::vector<int> & n_p, int t, const std::vector<int> & n_t) const -> std::vector<int>
+{
+    if (n_p.size() <= n_t.size() + 1)
+        return n_p;
+
+    vector<int> present, pending;
+    for (auto & q : n_p) {
+        auto kept = _kept_supplemental_slot.find(pair{p, q});
+        auto slot = (0 == g || kept == _kept_supplemental_slot.end()) ? g : int(kept->second);
+        std::tuple<long, long, long, long> key{slot, p, q, t};
+        if (_adjacency.labels.contains(key))
+            present.push_back(q);
+        else if (_pending_supplementals.contains(key))
+            pending.push_back(q);
+    }
+
+    // if some have no constraint at all, leave it as it was
+    if (present.size() + pending.size() < n_t.size() + 1)
+        return n_p;
+    present.insert(present.end(), pending.begin(), pending.end());
+    present.resize(n_t.size() + 1);
+    return present;
+}
+
 auto HomomorphismProofs::has_pending_supplementals() const -> bool
 {
     return ! _pending_supplementals.empty();

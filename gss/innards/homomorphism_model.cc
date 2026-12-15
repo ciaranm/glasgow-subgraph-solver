@@ -389,6 +389,9 @@ auto HomomorphismModel::_check_degree_compatibility(
                 for (auto j : target_graph_row(g, t))
                     n_t.push_back(j);
 
+                if (! _imp->graphs.has_loops)
+                    n_p = _imp->proofs->enough_neighbours(g, p, n_p, t, n_t);
+
                 // the pigeonhole cites the graph-g adjacency constraint for each neighbour;
                 // re-derive any that subsumption elision dropped, then delete them again.
                 if (_imp->params.prove_supplemental_subsumption)

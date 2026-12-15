@@ -204,6 +204,13 @@ namespace gss::innards
         // search's active level once for the batch.
         auto materialise_adjacency_for(int p, int t) -> void;
 
+        // The same, but only the constraints saying where q can be when p maps to t.
+        auto materialise_adjacency_between(int p, int q, int t) -> void;
+
+        // Which of p's neighbours in graph pair g to use to show that t has too few: one more
+        // than t has will do, so prefer those whose adjacency constraints are already there.
+        [[nodiscard]] auto enough_neighbours(int g, int p, const std::vector<int> & n_p, int t, const std::vector<int> & n_t) const -> std::vector<int>;
+
         // Whether any supplemental is still pending; lets the searcher skip its per-removal
         // bookkeeping once everything has been materialised.
         [[nodiscard]] auto has_pending_supplementals() const -> bool;

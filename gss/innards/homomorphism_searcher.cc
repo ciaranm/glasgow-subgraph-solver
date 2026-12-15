@@ -610,9 +610,11 @@ auto HomomorphismSearcher::restarting_search(
         if (proof) {
             if (auto hp = model.proofs()) {
                 hp->guessing(depth, int(branch_domain->v), int(*f_v));
-                // branching on branch_v->*f_v forward-checks using its supplemental adjacency; emit
-                // any still-pending supplemental for this antecedent before the propagation.
-                hp->materialise_adjacency_for(int(branch_domain->v), int(*f_v));
+                // Forward-checking emits what it uses (see propagate_adjacency_constraints), but
+                // only follows the undirected argument: otherwise, emit any still-pending
+                // supplemental for this antecedent before the propagation.
+                if (model.directed())
+                    hp->materialise_adjacency_for(int(branch_domain->v), int(*f_v));
             }
         }
 
@@ -1634,10 +1636,16 @@ auto HomomorphismSearcher::propagate_adjacency_constraints(HomomorphismDomain & 
 {
     const auto & graph_pairs_to_consider = model.pattern_adjacency_bits(current_assignment.pattern_vertex, d.v);
 
-    // Lazy supplemental proofs: every value this forward-check removes from dom(d.v) is an
-    // adjacency-based elimination whose branch-consequence a later Hall confinement may cite,
-    // so materialise the supplemental for (d.v, removed value) below. Snapshot dom(d.v) now;
-    // skipped once nothing is left to defer (or with proofs off).
+    // Lazy supplemental proofs: every value this forward-check removes from dom(d.v) has to be
+    // false by unit propagation from the branch, since a later nogood or Hall confinement may
+    // need it. What makes value c false, once v is assigned to w, is the constraint that if
+    // d.v is at c then v is at one of c's neighbours, since v is nowhere else. For a value
+    // that the original graph's row removes, that constraint is in the model. So only the
+    // values that the supplemental rows then remove need a supplemental, and only the one for
+    // (d.v, c) about v. Snapshot dom(d.v) just after the original graph's row; skipped once
+    // nothing is left to defer (or with proofs off).
+    //
+    // That uses that the rows are symmetric, so when directed, take everything for (d.v, c).
     const bool lazy_proof = proof && model.proofs() && model.proofs()->has_pending_supplementals();
     SVOBitset lazy_proof_before;
     if (lazy_proof)
@@ -1721,6 +1729,10 @@ auto HomomorphismSearcher::propagate_adjacency_constraints(HomomorphismDomain & 
 
     track(0, _filter_activations.search[0]);
 
+    if constexpr (! directed_)
+        if (lazy_proof)
+            lazy_proof_before = d.values;
+
     // and for each remaining graph pair...
     for (unsigned g = 1; g < model.max_graphs; ++g) {
         // if we're adjacent...
@@ -1763,7 +1775,10 @@ auto HomomorphismSearcher::propagate_adjacency_constraints(HomomorphismDomain & 
         for (auto c : removed) {
             // pattern_vertex_for_proof / target_vertex_for_proof are the identity on the index,
             // so (d.v, c) is already the proof-space (p, t) antecedent.
-            model.proofs()->materialise_adjacency_for(int(d.v), int(c));
+            if constexpr (directed_)
+                model.proofs()->materialise_adjacency_for(int(d.v), int(c));
+            else
+                model.proofs()->materialise_adjacency_between(int(d.v), int(current_assignment.pattern_vertex), int(c));
         }
     }
 
@@ -2065,7 +2080,8 @@ auto HomomorphismSearcher::propagate(bool initial, Domains & new_domains, Homomo
                 if (auto hp = model.proofs()) {
                     hp->unit_propagating(int(current_assignment->pattern_vertex), int(current_assignment->target_vertex));
                     // a forced var->val also forward-checks using its supplemental adjacency.
-                    hp->materialise_adjacency_for(int(current_assignment->pattern_vertex), int(current_assignment->target_vertex));
+                    if (model.directed())
+                        hp->materialise_adjacency_for(int(current_assignment->pattern_vertex), int(current_assignment->target_vertex));
                 }
             }
 
