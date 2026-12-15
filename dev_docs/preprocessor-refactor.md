@@ -283,29 +283,39 @@ registered as a closure keyed by `(g, p, q, t)` and indexed by its *antecedent* 
 (`materialise_one` / `materialise_adjacency_for`). A head that search never touches is never
 emitted at all.
 
-**Where "first time something needs it" is hooked.** Three places, and the claim is that they
+**Where "first time something needs it" is hooked.** Two places, and the claim is that they
 are exhaustive:
 
 1. **Root filtering.** The degree / NDS checks that read a supplemental row materialise it
    directly (via `ensure_supplemental_adjacency`, which also covers the Phase 4 case where the
    constraint it wants was elided and has to be re-derived as a weakening of the kept one — the
    kept one may itself still be pending, so it is materialised first).
-2. **Assignment of `p → t`.** `HomomorphismSearcher::guessing` (branch) and the
-   unit-propagation path both call `materialise_adjacency_for(p, t)` before the propagation
-   that follows.
-3. **Forward-check removal of `t` from `dom(p)`.** `propagate_adjacency_constraints` snapshots
-   `dom(d.v)`, and for every value the forward-check removes calls
-   `materialise_adjacency_for(d.v, removed)`.
+2. **Forward-check removal of `c` from `dom(q)`, when `v` is assigned to `w`.**
+   `propagate_adjacency_constraints` snapshots `dom(q)` just after the original graph's row is
+   applied, and for every value that the *supplemental* rows then remove, calls
+   `materialise_adjacency_between(q, v, c)`, which emits only the constraint for `(q, c)` about
+   `v`.
 
-Exhaustive because of the constraint's shape. A supplemental adjacency constraint is
-`x_p_t → ⋁_{u ∈ N_g(t)} x_q_u`: a single positive antecedent over `(p, t)`. It can only take
-part in propagation in two ways — the antecedent becomes true, which prunes `dom(q)` (case 2),
-or every consequent is false, which forces `x_p_t` false, i.e. removes `t` from `dom(p)`
-(case 3). Anything else that reads the supplemental rows does so at the root, before search
-(case 1). So the constraint is always in the database before any proof line whose RUP check
-could depend on it. (A head with no kept constraint at all — the original graph, or a
-distance-2 / k4 graph, which carry no adjacency lines — has nothing to materialise, and the
-degree/NDS pigeonhole already tolerates the missing term, exactly as it did before elision.)
+Exhaustive because of the constraint's shape, and because undirected rows are symmetric. For
+every value the solver removes, unit propagation from the branch has to be able to set `x_q_c`
+false. The constraint `x_q_c → ⋁_{u ∈ N_g(c)} x_v_u` does that: `v` is at `w`, so at no `u`
+other than `w`, and `w` is not in `N_g(c)`. If the original graph's row already removed `c`, the
+same argument works with the model's own adjacency constraint, so nothing is needed. And with
+every removed value false, an empty domain contradicts the at-least-one constraint, so the
+constraint headed by the assignment itself, `x_v_w → ⋁ x_q_u`, is not needed either. Anything
+else that reads the supplemental rows does so at the root, before search (case 1). (A head with
+no kept constraint at all — the original graph, or a distance-2 / k4 graph, which carry no
+adjacency lines — has nothing to materialise, and the degree/NDS pigeonhole already tolerates
+the missing term, exactly as it did before elision.)
+
+A directed pattern's rows are not symmetric, so there the older, broader rule still applies:
+everything pending for `(p, t)` is emitted when `p` is assigned to `t`, or when `t` is removed
+from `dom(p)` (`materialise_adjacency_for`). That was once the rule for undirected graphs too,
+and it emitted far more than propagation could use: on si6_r005_m200.01 it made 99% of a 20 GB
+proof, which is now 1.4 GB.
+
+In case 1, the degree pigeonhole for `p → t` needs only one more of `p`'s neighbours than `t`
+has, so `enough_neighbours` picks that many, preferring those already emitted.
 
 **Why this is allowed when omit-if-unused is not.** The earlier prohibition is about
 *prediction*: we cannot show ahead of time that a derivation will never be consumed, because
@@ -324,7 +334,7 @@ proof size and nothing else. That asymmetry is what makes the scheme safe to mai
 
 **The obligation it creates.** Proof *completeness* (not soundness) is now coupled to the
 structure of propagation: any future route by which search consults supplemental adjacency rows
-needs a matching `materialise_adjacency_for` call. A new propagator, a new filter that reads
+needs a matching `materialise_adjacency_between` call. A new propagator, a new filter that reads
 `target_graph_row(g, …)` mid-search, or a reordering that prunes before the assignment hook
 fires would each need one. This is the price of the economy, and it is why the hooks live in
 the searcher next to the propagation they shadow rather than in a wrapper somewhere.

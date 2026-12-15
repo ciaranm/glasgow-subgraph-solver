@@ -415,9 +415,14 @@ to the proof: the tagged formula does not mention them.
 At the end, the proof does the following:
 
 1. **Back to the input.** It derives the root, and deletes the adjacency and injectivity
-   constraints as implied by it: injectivity a pair at a time, then summed into the
-   at-most-ones. It then swaps the `x` variables for the statement's `y` in the preserved
-   set.
+   constraints as implied by it. First, for each pattern vertex, it derives that the vertex is
+   at none of the values that no solution gives it: one RUP from the root says that it is at
+   one of the others, and one cutting planes step with the at-most-one over `y` does the rest.
+   On a large sparse target that is most of the values, and it makes every adjacency row
+   headed by one, and every injectivity pair with one, immediate. The other adjacency rows
+   are each a RUP from the root. Injectivity goes a pair at a time, for the vertices that
+   some solution puts at that value, then summed into the at-most-ones. It then swaps the `x`
+   variables for the statement's `y` in the preserved set.
 2. **Activity and tags.** It defines activity and tags from the gates, top down, and adds
    them to the preserved set:
    - the root is active when its gate holds;
@@ -432,7 +437,9 @@ At the end, the proof does the following:
    row, from one child of an `and`, or from every child of an `or`.
 4. **The tagged formula's rows.** It derives the tagged formula's own rows, among them each
    `or`'s at-most-one tag. That is one cutting-planes step over the children's vertex
-   lemmas and the at-most-one on the vertex.
+   lemmas and the at-most-one on the vertex, weakened to the children's values, and another if
+   one child is at none of the others' values. No row lists the values that no child is at, so
+   the size of this does not depend on the target's.
 5. **Deletions.** It deletes everything else, each deletion checked with a one-line subproof
    that is a hinted RUP:
    - Deleting a tag's "active and child holds implies tag" row is where VeriPB checks that
@@ -440,7 +447,10 @@ At the end, the proof does the following:
    - The activity variables and the gates then leave the preserved set, and the gates'
      definitions go with witnesses.
 
-Every RUP in the ending is hinted, so no step propagates over the whole database. With the
+Apart from the root's own consequences in step 1, every RUP in the ending is hinted, so no
+step propagates over the whole database. That matters most for deletions of the input's rows:
+they are often the reasons for what VeriPB has propagated at the root, and after deleting a
+reason, the next unhinted RUP rebuilds all of that from nothing. With the
 deletions left to unhinted RUP, this part of the check takes 9.3 hours on si4_r001_m200.09,
 against 81 s with hints.
 
@@ -479,7 +489,8 @@ Checking time follows the number of search nodes rather than the proof's size. P
 of instances like these can be as slow, where the supplemental graphs make each RUP step
 expensive. On top of that, here a search step's unit propagation runs through every gate
 definition written so far, so checking is quadratic in the size of the search. Deleting
-injectivity needs a step per pair of pattern vertices per target vertex. Free sets account
+injectivity needs a step per pair of pattern vertices that some solution puts at the same
+target vertex. Free sets account
 for much of what is left: a build without them writes a 1.0 GB proof for si4_r001_m200.09,
 which takes 25 s to solve and two hours to check.
 
