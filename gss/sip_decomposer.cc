@@ -22,7 +22,9 @@ namespace
         const HomomorphismParams & params,
         set<int> & isolated_pattern_vertices) -> void
     {
-        if (params.induced || (! params.pattern_less_constraints.empty()) || (! params.target_occur_less_constraints.empty()) || pattern.has_vertex_labels() || (params.count_solutions && params.enumerate_callback) || pattern.directed())
+        // (The reduced pattern does not carry the vertex names over, so anything that refers to
+        // pattern vertices by name has to see the pattern as it is.)
+        if (params.induced || (! params.branch_first_on.empty()) || (! params.assumptions.empty()) || (! params.pattern_less_constraints.empty()) || (! params.target_occur_less_constraints.empty()) || pattern.has_vertex_labels() || (params.count_solutions && params.enumerate_callback) || pattern.directed())
             return;
 
         for (int i = 0; i < pattern.size(); ++i)

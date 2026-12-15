@@ -66,12 +66,24 @@ for loops in "" "--loops 0.3"; do
         #
         # The --cliques arms drive the hom-clique colour bound, including colour classes of a
         # single target vertex (#143), and --cliques-on-supplementals its supplemental-graph form.
+        #
+        # The --assume arms assert one or two assignments, different ones for each seed, some of
+        # which no solution has; the one with a second value for the same vertex contradicts
+        # itself for most seeds. VeriPB says that such a conclusion is under assertions.
+        assume1="--assume v$((seed % 5))=v$((seed % 8))"
+        assume2="--assume v$((seed % 5))=v$((seed % 8)),v$(((seed + 2) % 5))=v$(((seed + 3) % 8))"
         for opts in "" "--induced" "--count-solutions" "--induced --count-solutions" "--distance3" \
                 "--locally-injective" "--locally-injective --count-solutions" "--locally-injective --induced --count-solutions" \
                 "--noninjective" "--noninjective --count-solutions" \
                 "--cliques" "--cliques --induced --count-solutions" "--cliques --cliques-on-supplementals" \
-                "--cliques --locally-injective --count-solutions" "--cliques --noninjective --count-solutions"; do
+                "--cliques --locally-injective --count-solutions" "--cliques --noninjective --count-solutions" \
+                "${assume1}" "${assume1} --count-solutions" "${assume2} --count-solutions" \
+                "${assume1} --induced --count-solutions" "${assume2} --distance3 --cliques --count-solutions" \
+                "${assume1} --locally-injective --count-solutions" "${assume2} --noninjective --count-solutions" \
+                "${assume1} --noninjective" "${assume1} --assume v$((seed % 5))=v7 --count-solutions" \
+                "--count-solutions --branch-first-on v3,v1 --branch-assigning-first v5,v2"; do
             checked=$((checked + 1))
+            expected="VERIFIED"; [[ "${opts}" == *--assume* ]] && expected="UNDER ASSERTIONS"
             proof="${workdir}/rps_proof_${seed}_${checked}"
 
             # shellcheck disable=SC2086
@@ -84,7 +96,7 @@ for loops in "" "--loops 0.3"; do
             fi
 
             verify=ok
-            if ! "${veripb}" "${proof}.opb" "${proof}.pbp" 2>&1 | grep -q 'VERIFIED'; then
+            if ! "${veripb}" "${proof}.opb" "${proof}.pbp" 2>&1 | grep -q "^s ${expected}"; then
                 echo "loops='${loops}' seed ${seed}, opts '${opts}': proof did NOT verify" 1>&2
                 "${veripb}" "${proof}.opb" "${proof}.pbp" 2>&1 | tail -4 1>&2
                 fails=$((fails + 1))
@@ -115,11 +127,14 @@ for loops in "" "--loops 0.3"; do
         # transition is a restart, so the counting arms check that an enumeration proof
         # survives one, as do the arms that count under a restart schedule: a restart after
         # every backtrack (geometric 1 x 1) or Luby with unit 1, mostly mid-enumeration.
-        for opts in "--staged" "--induced --staged" "--staged --count-solutions" "--induced --staged --count-solutions" \
+        for opts in "--staged" "${assume1} --staged" "${assume1} --staged --count-solutions" \
+                "${assume1} --count-solutions --restarts geometric --geometric-constant 1 --geometric-multiplier 1" \
+                "--induced --staged" "--staged --count-solutions" "--induced --staged --count-solutions" \
                 "--count-solutions --restarts geometric --geometric-constant 1 --geometric-multiplier 1" \
                 "--induced --count-solutions --restarts luby --luby-constant 1"; do
             checked=$((checked + 1))
             proof="${workdir}/rps_proof_${seed}_${checked}"
+            expected="VERIFIED"; [[ "${opts}" == *--assume* ]] && expected="UNDER ASSERTIONS"
             budget=""; [[ "${opts}" == *--staged* ]] && budget="--staged-first-round-backtracks 2"
 
             # shellcheck disable=SC2086
@@ -132,7 +147,7 @@ for loops in "" "--loops 0.3"; do
             fi
 
             verify=ok
-            if ! "${veripb}" "${proof}.opb" "${proof}.pbp" 2>&1 | grep -q 'VERIFIED'; then
+            if ! "${veripb}" "${proof}.opb" "${proof}.pbp" 2>&1 | grep -q "^s ${expected}"; then
                 echo "loops='${loops}' seed ${seed}, opts '${opts}': proof did NOT verify" 1>&2
                 "${veripb}" "${proof}.opb" "${proof}.pbp" 2>&1 | tail -4 1>&2
                 fails=$((fails + 1))

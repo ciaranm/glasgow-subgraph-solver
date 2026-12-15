@@ -36,6 +36,7 @@ apart matters:
 | proof logging on a labelled pattern | …on labelled graphs |
 | more than 8 graph pairs (`--n-exact-path-graphs` too large, with `--distance3` and `--k4`) | Supplemental graphs won't fit in the chosen bitset size |
 | a cycle in the `--pattern-less-than` constraints | Pattern less than constraints form a loop |
+| a vertex that does not exist in `--assume`, `--branch-first-on`, `--branch-assigning-first`, or a less-constraint | No vertex named … |
 
 ## What is silently disabled
 
@@ -54,7 +55,7 @@ place to look. `has_loops` means *either* graph has a self-loop.
 | whole-instance degree sequence | fully injective | |
 | clique-size constraints (`--cliques`) | fully injective, **or** no loops | #91 |
 | …on supplementals | as above, and not non-injective | #91 |
-| clique detection (`--clique-detection`) | not counting, and fully injective **or** a loopless target | #94 |
+| clique detection (`--clique-detection`) | not counting, no assumptions, and fully injective **or** a loopless target | #94 |
 | nogood recording | `--staged`, or the restart schedule might restart | nothing consults a nogood without a restart |
 
 Two conditions recur, and it is worth seeing why they are the same argument twice. Both the
@@ -76,7 +77,7 @@ layer, because they are about the shape of the instance rather than about an opt
 
 - **`PatternBiggerThanTargetStep`** needs a non-shrinking (fully injective) mapping.
 - **`TargetLoopShortcutStep`** needs non-injective, non-induced, an unlabelled pattern, a
-  loopy target, and no counting or enumeration callback.
+  loopy target, no assumptions, and no counting or enumeration callback.
 - **`CliqueShortcutStep`** needs `can_use_clique()`, a pattern that `is_simple_clique()`
   accepts — no labels, no loops, not directed — and a target that is neither directed (#93)
   nor loopy-with-induced.
@@ -90,6 +91,28 @@ One ordering used to be load-bearing and is no longer: `TargetLoopShortcutStep` 
 loopy case. An API caller that set an enumerate callback without `count_solutions` skipped the
 first step and reached the wrong answer, so `can_use_clique()` now states the premise itself
 (#94). Do not reintroduce reasoning of the form "the earlier step catches it".
+
+## Assumptions and branching lists
+
+`--assume` restricts domains at the root, so it goes with every filter and every mode that works
+by narrowing domains. What it does not go with is anything that reaches an answer without looking
+at them, and a new shortcut has to ask about `HomomorphismParams::assumptions`:
+
+- the two shortcut steps above that can find a mapping are skipped. `PatternBiggerThanTargetStep`
+  is not, since a refutation still holds when there is more to satisfy;
+- `--decomposition` does not remove isolated pattern vertices, which might have an assumption of
+  their own. It also does not if there is a `--branch-first-on`, because its reduced pattern
+  does not carry the vertex names over, so a name would find the wrong vertex;
+- the assumptions are applied after the domain filters rather than before, so that the degree
+  eliminations which an NDS proof cites are all made.
+
+Assumptions that contradict the graphs, injectivity, or one another are not an error. There are
+simply no solutions.
+
+`--branch-first-on` comes ahead of the variable-ordering heuristic, and `--branch-assigning-first`
+ahead of both value saving and the value-ordering heuristic. Neither affects which answers are
+right, so they combine with everything, including threads, though there every thread follows the
+same lists.
 
 ## What an instance means when the two graphs disagree
 
@@ -135,7 +158,9 @@ greedy construction came out.
 `gss/random_homomorphism_test.cc` is the other half: a brute-force oracle over the problem
 axes, exhaustively, on instances small enough to enumerate every function between them.
 Metamorphic testing cannot catch a bug the baseline shares, which is exactly why that test
-stays separate rather than being folded in.
+stays separate rather than being folded in. A second case there does the same with random
+assumptions, branching lists, filters and search options all at once, which is where those are
+tested instead of in the sweep.
 
 Not covered, and worth deciding on separately:
 

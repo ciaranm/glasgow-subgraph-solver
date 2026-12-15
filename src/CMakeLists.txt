@@ -202,6 +202,29 @@ if(VERIPB_EXECUTABLE)
     gss_add_proof_test(proof_domwdeg_value_saving_count ${SUB} --restarts none
         --variable-ordering domwdeg --value-saving --count-solutions ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
 
+    # The branching lists change only the search order too.
+    gss_add_proof_test(proof_branching_lists ${SUB} --count-solutions
+        --branch-first-on b,a --branch-assigning-first 5,2 ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
+
+    # --- Assumptions ---
+    # Each is an unchecked assertion at the top of the proof, so VeriPB must say that the
+    # conclusion is under assertions. One that leaves some solutions, one that leaves none,
+    # and two that contradict one another. The triangle into k4.lad would go to the clique
+    # solver if it were not for the assumption, and the non-injective mapping would go to the
+    # target's loop.
+    gss_add_proof_test(proof_assume_count ${SUB} --count-solutions
+        --assume b=2 ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
+    gss_add_proof_test(proof_assume_unsat ${SUB}
+        --assume e=2 ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
+    gss_add_proof_test(proof_assume_contradictory ${SUB}
+        --assume b=2,b=9 ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
+    gss_add_proof_test(proof_assume_clique_pattern glasgow_subgraph_solver
+        --assume 0=3 --format lad ${GSS_INSTANCES}/triangle.lad ${GSS_INSTANCES}/k4.lad)
+    gss_add_proof_test(proof_assume_noninjective_loop glasgow_subgraph_solver --noninjective
+        --assume 0=0 --format lad ${GSS_INSTANCES}/small ${GSS_INSTANCES}/large)
+    gss_add_proof_test(proof_assume_staged ${SUB} --count-solutions --staged --staged-first-round-backtracks 1
+        --assume b=2 ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
+
     # --- The clique-detection shortcut ---
     # A clique pattern goes to the clique solver, whose proof runs over "target vertex is
     # used" variables tied to the assignment variables (prepare_clique_shortcut). K3 into

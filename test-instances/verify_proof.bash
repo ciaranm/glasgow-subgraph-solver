@@ -5,10 +5,11 @@
 # Usage:
 #   verify_proof.bash <solver> <veripb> <workdir> <tag> -- <solver-args...>
 #
-# Exits 0 iff VeriPB prints "VERIFIED". No solver flags are added here: every flag
-# (e.g. --no-clique-detection, --no-supplementals, --induced, the instance files)
-# is passed explicitly after the "--", so each test declares exactly the feature
-# combination it exercises.
+# Exits 0 iff VeriPB prints "VERIFIED", or with --assume, "UNDER ASSERTIONS" (which is what
+# it says instead when a proof contains an unchecked assertion). No solver flags are
+# added here: every flag (e.g. --no-clique-detection, --no-supplementals, --induced, the
+# instance files) is passed explicitly after the "--", so each test declares exactly the
+# feature combination it exercises.
 
 set -u
 
@@ -29,6 +30,11 @@ fi
 
 proof="${workdir}/proof_${tag}"
 
+expected='VERIFIED'
+for arg in "$@"; do
+    [[ "${arg}" == --assume* ]] && expected='UNDER ASSERTIONS'
+done
+
 "${solver}" --prove "${proof}" "$@" > "${proof}.solver.log" 2>&1
 solver_status=$?
 if [ "${solver_status}" -ne 0 ]; then
@@ -40,7 +46,7 @@ fi
 veripb_out=$("${veripb}" "${proof}.opb" "${proof}.pbp" 2>&1)
 echo "${veripb_out}"
 
-if echo "${veripb_out}" | grep -q 'VERIFIED'; then
+if echo "${veripb_out}" | grep -q "^s ${expected}"; then
     exit 0
 else
     exit 1

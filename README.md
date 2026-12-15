@@ -201,6 +201,29 @@ $ ./build/glasgow_subgraph_solver --pattern-less-than 'a<b' --target-occurs-less
 Automatic detection of these constraints (it previously shelled out to the GAP computer algebra
 system) has been removed pending a more robust replacement.
 
+Assumptions and Manual Branching
+--------------------------------
+
+To consider only the mappings which make particular assignments, use `--assume`. Everything the solver
+reports, including `status = false` and the solution count, is then about only those mappings. Vertices
+are named as in the input files, and a vertex that has no name goes by its number.
+
+```shell session
+$ ./build/glasgow_subgraph_solver --assume a=1,b=3 --count-solutions pattern-file target-file
+```
+
+To steer the search instead, without changing the answer, `--branch-first-on` gives pattern vertices to
+branch on before any others, and `--branch-assigning-first` gives target vertices to try before any
+others, whichever pattern vertex is being branched on. Each is in order of preference. The usual
+heuristics choose between the rest, and take over completely once there is nothing left on a list.
+
+```shell session
+$ ./build/glasgow_subgraph_solver --branch-first-on a,b --branch-assigning-first 1,3 \
+    --count-solutions pattern-file target-file
+```
+
+A vertex on the `--branch-first-on` list is not branched on if propagation has already settled it.
+
 Proof Logging
 -------------
 
@@ -221,7 +244,8 @@ This writes the pseudo-Boolean model to `myproof.opb` and the proof to `myproof.
 (unsatisfiable), decision (satisfiable), and counting/enumeration proofs (`--count-solutions`,
 `--enumerate`, `--print-all-solutions`) all verify, including loop-preserving mappings. Most other
 features are not yet supported with proof logging — this is a "not yet implemented" problem, not a
-fundamental restriction. See [dev_docs/proof-logging.md](dev_docs/proof-logging.md) for the supported
+fundamental restriction. Each `--assume` becomes an unchecked assertion at the top of the proof, so
+VeriPB will say `UNDER ASSERTIONS` rather than `VERIFIED`. See [dev_docs/proof-logging.md](dev_docs/proof-logging.md) for the supported
 option combinations, the conclusions produced, and how to check proofs with the formally verified
 CakePB checker.
 

@@ -1,4 +1,10 @@
+#include <gss/configuration.hh>
 #include <gss/innards/graph_traits.hh>
+
+using namespace gss;
+
+using std::string;
+using std::string_view;
 
 auto gss::innards::is_simple_clique(const InputGraph & graph) -> bool
 {
@@ -11,4 +17,16 @@ auto gss::innards::is_simple_clique(const InputGraph & graph) -> bool
         return false;
 
     return (graph.size() * (graph.size() - 1)) == graph.number_of_directed_edges();
+}
+
+auto gss::innards::vertex_from_user(const InputGraph & graph, string_view name, const string & which_graph) -> int
+{
+    if (auto v = graph.vertex_from_name(name))
+        return *v;
+
+    for (int v = 0; v < graph.size(); ++v)
+        if (! graph.vertex_has_name(v) && graph.vertex_name(v) == name)
+            return v;
+
+    throw UnsupportedConfiguration{"No vertex named '" + string{name} + "' in the " + which_graph + " graph"};
 }

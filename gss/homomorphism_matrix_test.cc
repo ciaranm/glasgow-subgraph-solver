@@ -1,5 +1,8 @@
+#include <gss/configuration.hh>
 #include <gss/formats/csv.hh>
 #include <gss/homomorphism.hh>
+#include <gss/loooong.hh>
+#include <gss/sip_decomposer.hh>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -344,4 +347,114 @@ TEST_CASE("variable-ordering heuristics and value saving do not change the solut
             params.value_saving = saving;
             CHECK(solve_homomorphism_problem(p3, k3, params).solution_count == 6);
         }
+}
+
+// ---------------------------------------------------------------------------
+// Assumptions and branching lists, in company the randomised oracle does not cover
+// ---------------------------------------------------------------------------
+
+TEST_CASE("assumptions are respected by every way of solving")
+{
+    // The isolated vertex comes first, so that removing it would renumber all of the others.
+    auto pattern = csv("i,\na,b\nb,c\n");
+    auto target = csv("1,2\n2,3\n1,3\n3,4\n4,5\n");
+
+    auto params = make_params();
+    auto all = solve_homomorphism_problem(pattern, target, params).solution_count;
+
+    // b to each vertex in turn partitions the solutions
+    loooong total = 0;
+    for (auto t : {"1", "2", "3", "4", "5"}) {
+        params.assumptions = {{"b", t}};
+        auto plain = solve_homomorphism_problem(pattern, target, params).solution_count;
+        total += plain;
+
+        INFO("b maps to " << t);
+        CHECK(solve_sip_by_decomposition(pattern, target, params).solution_count == plain);
+
+        auto threaded_params = make_params();
+        threaded_params.n_threads = 2;
+        threaded_params.restarts_schedule = make_unique<LubyRestartsSchedule>(1);
+        threaded_params.assumptions = {{"b", t}};
+        threaded_params.branch_first_on = {"c", "i"};
+        threaded_params.branch_assigning_first = {"5", "3"};
+        CHECK(solve_homomorphism_problem(pattern, target, threaded_params).solution_count == plain);
+    }
+    CHECK(total == all);
+    CHECK(all > 0);
+
+    SECTION("an assumption about the isolated vertex itself")
+    {
+        params.assumptions = {{"i", "3"}};
+        // with 3 taken, only the edges 1-2 and 4-5 are left, and no path on three vertices
+        CHECK(solve_homomorphism_problem(pattern, target, params).solution_count == 0);
+        CHECK(solve_sip_by_decomposition(pattern, target, params).solution_count == 0);
+        params.assumptions = {{"i", "5"}};
+        // paths in the triangle 1-2-3 with 4 attached to 3: six, then four more through 3-4
+        CHECK(solve_homomorphism_problem(pattern, target, params).solution_count == 10);
+        CHECK(solve_sip_by_decomposition(pattern, target, params).solution_count == 10);
+    }
+
+    SECTION("branching lists do not stop decomposition from giving the right answer")
+    {
+        params.assumptions.clear();
+        params.branch_first_on = {"c", "a"};
+        params.branch_assigning_first = {"4"};
+        CHECK(solve_sip_by_decomposition(pattern, target, params).solution_count == all);
+    }
+}
+
+TEST_CASE("assumptions combine with less-than constraints")
+{
+    auto p3 = csv("a,b\nb,c\n");
+    auto k4 = csv("1,2\n1,3\n1,4\n2,3\n2,4\n3,4\n");
+
+    auto params = make_params();
+    params.assumptions = {{"b", "2"}};
+    CHECK(solve_homomorphism_problem(p3, k4, params).solution_count == 6);
+    params.pattern_less_constraints = {{"a", "c"}};
+    CHECK(solve_homomorphism_problem(p3, k4, params).solution_count == 3);
+    params.assumptions = {{"c", "1"}};
+    CHECK(solve_homomorphism_problem(p3, k4, params).solution_count == 0);
+}
+
+TEST_CASE("assumptions and branching lists name vertices the way the solver prints them")
+{
+    auto k3 = csv("a,b\nb,c\na,c\n");
+
+    SECTION("a name that is not there is refused, even where the answer is already known")
+    {
+        // the second is smaller than the pattern
+        for (auto text : {"1,2\n2,3\n1,3\n", "1,\n"}) {
+            auto target = csv(text);
+            auto refused = [&](auto && change) {
+                auto params = make_params();
+                change(params);
+                CHECK_THROWS_AS(solve_homomorphism_problem(k3, target, params), UnsupportedConfiguration);
+            };
+            refused([](HomomorphismParams & p) { p.assumptions = {{"d", "1"}}; });
+            refused([](HomomorphismParams & p) { p.assumptions = {{"a", "a"}}; });
+            refused([](HomomorphismParams & p) { p.branch_first_on = {"1"}; });
+            refused([](HomomorphismParams & p) { p.branch_assigning_first = {"a"}; });
+        }
+    }
+
+    SECTION("a vertex with no name goes by its index, unless another has taken it")
+    {
+        InputGraph target{3, false, false};
+        target.add_edge(0, 1);
+        target.add_edge(1, 2);
+        target.set_vertex_name(2, "0");
+
+        auto edge = csv("a,b\n");
+        auto params = make_params();
+        params.assumptions = {{"a", "1"}};
+        CHECK(solve_homomorphism_problem(edge, target, params).solution_count == 2);
+        params.assumptions = {{"a", "0"}, {"b", "1"}};
+        params.enumerate_callback = [&](const VertexToVertexMapping & m) {
+            CHECK(m.at(0) == 2);
+            return true;
+        };
+        CHECK(solve_homomorphism_problem(edge, target, params).solution_count == 1);
+    }
 }
