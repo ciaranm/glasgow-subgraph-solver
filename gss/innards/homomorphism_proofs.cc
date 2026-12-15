@@ -389,7 +389,7 @@ auto HomomorphismProofs::emit_adjacency_constraint(int p, int q, int t, const st
         line += " 1 x" + _proof->variable_name(q, u);
     line += " >= 1 ;";
     _proof->emit_model_constraint(line);
-    _model_adjacency_labels.push_back(adj_label);
+    _model_adjacency_labels.emplace_back(p, t, adj_label);
 
     auto & adjacency = _adjacency;
     adjacency.labels.emplace(std::tuple<long, long, long, long>{0, p, q, t}, adj_label);
@@ -877,6 +877,14 @@ auto HomomorphismProofs::emit_model(const InputGraph & pattern, const InputGraph
         // is injective). The neighbourhood analogue of the injectivity constraints.
         create_locally_injective_constraints(pattern, target);
 
+    // the target's rows, once, rather than looking up every pair for every pattern edge
+    vector<vector<int>> target_neighbours(target.size());
+    target.for_each_edge([&](int t, int u, std::string_view) { target_neighbours[t].push_back(u); });
+    for (auto & n : target_neighbours) {
+        std::sort(n.begin(), n.end());
+        n.erase(std::unique(n.begin(), n.end()), n.end());
+    }
+
     // generate edge constraints, and also handle loops here
     for (int p = 0; p < pattern.size(); ++p) {
         for (int t = 0; t < target.size(); ++t) {
@@ -891,11 +899,7 @@ auto HomomorphismProofs::emit_model(const InputGraph & pattern, const InputGraph
                     // (u == t) is kept in the sum, so a loop-preserving mapping
                     // satisfies the constraint (this matches the verified CakePB
                     // encoding; see issue #49).
-                    vector<int> permitted;
-                    for (int u = 0; u < target.size(); ++u)
-                        if (target.adjacent(t, u))
-                            permitted.push_back(u);
-                    emit_adjacency_constraint(p, q, t, permitted);
+                    emit_adjacency_constraint(p, q, t, target_neighbours[t]);
                 }
 
             // same for non-adjacency for induced
@@ -1340,7 +1344,7 @@ auto HomomorphismProofs::clique_shortcut_non_edge(const InputGraph & pattern, co
     return std::to_string(_proof->emit_proof_line("rup 1 ~x" + _clique_used_names[a] + " 1 ~x" + _clique_used_names[b] + " >= 1 : " + hints + " ;"));
 }
 
-auto HomomorphismProofs::model_adjacency_labels() const -> const std::vector<std::string> &
+auto HomomorphismProofs::model_adjacency_labels() const -> const std::vector<std::tuple<int, int, std::string>> &
 {
     return _model_adjacency_labels;
 }

@@ -60,7 +60,7 @@ namespace gss::innards
         // loop-cancelled adjacency derivations rely on.
         bool _injective = false;
         // The labels of the adjacency constraints emit_model wrote.
-        std::vector<std::string> _model_adjacency_labels;
+        std::vector<std::tuple<int, int, std::string>> _model_adjacency_labels;
 
         // For each pattern edge (p,q) whose supplemental adjacency constraint was emitted
         // under subsumption elision, the slot whose (strongest) constraint we kept. Used to
@@ -159,7 +159,7 @@ namespace gss::innards
         auto derive_loop_fixed_adjacencies() -> void;
 
         // The labels of the adjacency constraints emit_model wrote into the model.
-        [[nodiscard]] auto model_adjacency_labels() const -> const std::vector<std::string> &;
+        [[nodiscard]] auto model_adjacency_labels() const -> const std::vector<std::tuple<int, int, std::string>> &;
 
         // Prove the supplemental graphs that have just been built into the
         // ProcessedGraphsData. max_graphs is the bitset stride; number_of_exact_path_graphs

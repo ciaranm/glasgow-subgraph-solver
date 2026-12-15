@@ -730,12 +730,23 @@ auto SplitProof::finish(int root) -> void
             proof.emit_proof_directive("del id " + to_string(unused_line[p] - 1) + " ;");
         }
 
-    // Every adjacency row goes by unit propagation from the root: under the negated row,
-    // every cube that puts its first vertex where the row says has its second vertex
-    // somewhere the row rules out.
+    // Adjacency rows headed by an unused value go first, and are hinted: the input's rows are
+    // often the reasons for what VeriPB has propagated at the root, so if it had to propagate
+    // for each, it would first have to start again from nothing for most of them.
     proof.emit_proof_directive("% the root implies adjacency");
-    for (auto & label : _imp->hom_proofs->model_adjacency_labels())
-        proof.emit_proof_directive("del id " + label + " ;");
+    for (auto & [p, t, label] : _imp->hom_proofs->model_adjacency_labels())
+        if (! used[p].contains(t)) {
+            proof.begin_deletion_subproof("del id " + label + " : : subproof");
+            proof.emit_proof_line("rup >= 1 : -1 " + to_string(unused_line[p]) + " ;");
+            proof.emit_proof_directive("qed : -1 ;");
+        }
+
+    // Every other adjacency row goes by unit propagation from the root: under the negated
+    // row, every cube that puts its first vertex where the row says has its second vertex
+    // somewhere the row rules out.
+    for (auto & [p, t, label] : _imp->hom_proofs->model_adjacency_labels())
+        if (used[p].contains(t))
+            proof.emit_proof_directive("del id " + label + " ;");
 
     // Each injectivity row: for each pair of pattern vertices that some solution puts at t,
     // not both at t, by unit propagation from the root. Within a cube that is immediate.
@@ -749,8 +760,15 @@ auto SplitProof::finish(int root) -> void
             if (used[p].contains(t))
                 here.push_back(p);
         int k_here = here.size();
+        string elsewhere;
+        for (int p = 0; p < n; ++p)
+            if (! used[p].contains(t))
+                elsewhere += " " + to_string(unused_line[p]);
         if (k_here < 2) {
-            proof.emit_proof_directive("del id " + label + " ;");
+            // (with one pattern vertex, its row is trivial)
+            proof.begin_deletion_subproof("del id " + label + " : : subproof");
+            proof.emit_proof_line("rup >= 1 : -1" + elsewhere + " ;");
+            proof.emit_proof_directive("qed : -1 ;");
             continue;
         }
 
@@ -773,13 +791,8 @@ auto SplitProof::finish(int root) -> void
         }
         proof.emit_proof_line("pol @samo" + to_string(t) + "_" + to_string(k_here) + " " + negated + " + ;");
         // that leaves one of the others at t, if there are any
-        if (k_here < n) {
-            string hints = " -1";
-            for (int p = 0; p < n; ++p)
-                if (! used[p].contains(t))
-                    hints += " " + to_string(unused_line[p]);
-            proof.emit_proof_line("rup >= 1 :" + hints + " ;");
-        }
+        if (k_here < n)
+            proof.emit_proof_line("rup >= 1 : -1" + elsewhere + " ;");
         proof.emit_proof_directive("qed : -1 ;");
     }
 
