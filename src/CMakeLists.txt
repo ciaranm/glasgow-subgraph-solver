@@ -31,6 +31,12 @@ add_test(NAME split_worked_example
         $<TARGET_FILE:glasgow_subgraph_solver> $<TARGET_FILE:count_statement>
         ${CMAKE_CURRENT_BINARY_DIR}/split_worked_example)
 
+# Staged splitting on an instance that is miscounted if the first round's nogoods are let
+# into the second round (dev_docs/split-counting.md, Staging). Needs no external tools.
+add_test(NAME split_staged_nogood
+    COMMAND ${CMAKE_SOURCE_DIR}/test-instances/split_staged_nogood.bash
+        $<TARGET_FILE:glasgow_subgraph_solver>)
+
 # The JSON format over the real corpus: convert each instance, check the solver gets
 # the same answer through JSON as through the original format, and check the writer's
 # output is a fixed point. Needs no external tools, so it runs in every lane.

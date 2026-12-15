@@ -310,12 +310,25 @@ supplemental graphs. Otherwise the second round builds them and splits as usual,
 start.
 
 The second round resumes from nothing, because splitting never records nogoods
-(`might_have_watches`). A nogood can mention a vertex assigned above a split, and a component's
-search is proved under an assumption that says only what its domains are, and is cached under
-those domains, so a nogood propagated inside it would cite a decision that neither the
-assumption nor the cache key has. A nogood cannot change a count, since it only cuts out
-non-solutions, and no test fails with nogoods let in, so this is caution rather than a fix:
-dropping them costs at most the cheap round's budget. Because the first round logs neither
+(`might_have_watches`). This is needed, and is not just caution. Splitting relies on every
+constraint that involves an assigned vertex being in the domains already, and a nogood with
+two or more of its vertices unassigned at a split is not. The first round's nogoods only cut
+out non-solutions, so one that goes unenforced does no harm. One that is propagated inside a
+component's search does, when it cites a decision above the split: it removes solutions from
+the component's tally that lead nowhere under that decision, because another component has
+no solutions or none that fit, and the tally is cached under the component's domains alone.
+Where it is used again and that decision was different, those solutions are missing. This is
+what clause learning does to component caching in #SAT (Sang et al., "Combining Component
+Caching and Clause Learning for Effective Model Counting", SAT 2004), with injectivity as a
+further way for a component's solutions to lead nowhere. The component's assumption does not
+give that decision either, so the proof would not go through.
+
+It is rare. With nogoods let in, `random_homomorphism_test.cc` still passes, and the first
+undercount took about 60,000 random instances to find. `test-instances/split_staged_nogood.bash`
+is one of them, from a later search with a fixed value ordering: a tree with 12 vertices in a
+target with 18 has 14,890 solutions, and staged splitting with nogoods counts 14,886 with any
+first round of 2 to 40 backtracks, and 14,890 if the caches are emptied at every insertion. So
+the nogoods are dropped: dropping them costs at most the cheap round's budget. Because the first round logs neither
 solutions nor nogoods, nothing it did is left in the core, and the proof's ending is the same as
 without staging. (Staged counting is allowed under proof without splitting too, since #131, but
 there the first round's solutions and nogoods do carry across the restart.)
@@ -358,6 +371,23 @@ It is refused, rather than silently disabled, in these cases:
 - with proof logging, unless there is a counting statement to prove.
 
 See [option-compatibility.md](option-compatibility.md).
+
+Restarts are refused because they would give wrong counts, and not only because they are
+unproved. When counting, a restart's nogoods cut out solutions that have already been
+counted, so unlike the staged first round's (see [Staging](#staging)), they have to be
+enforced. A nogood with vertices in two components at a split cannot be: neither component's
+search sees all of it, and combining by signature does not know about it, so its solutions
+are counted again. One inside a component that cites a decision above the split makes the
+component's tally depend on more than its cache key. And a restart from inside a
+component's search would leave a partial tally that has been counted nowhere. With the
+refusal taken out, and restarts made only outside component searches, the path on 5 vertices
+4–0–1–2–3 into the 7-vertex target with edges 1-2 0-3 1-3 1-4 3-4 0-5 1-5 3-5 1-6 2-6 3-6,
+which has 126 solutions, is counted as 128 (`--variable-ordering domwdeg --value-ordering
+degree --restarts luby --luby-constant 1 --split-components 20`), and about one in ten of
+6,000 small random instances is overcounted, with or without the caches. It could be made
+sound by splitting only where every nogood already has a false literal, or by joining
+components that share a nogood and adding what is left of each nogood to the cache keys.
+Neither is done.
 
 `random_homomorphism_test.cc` checks it against the brute-force oracle on the oracle's
 instances. It also checks it against plain counting on 1,600 sparser instances:
