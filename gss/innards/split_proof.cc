@@ -10,6 +10,7 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <tuple>
 
 using namespace gss;
@@ -147,6 +148,30 @@ struct SplitProof::Imp
     // more vertices, one per value. The observer takes the next node's from pending.
     map<int, vector<int>> distinct_sub_gates;
     vector<int> pending_sub_gates;
+
+    // For each pattern vertex, the values that some cube or distinct node below the root
+    // gives it, so every value it has in a solution.
+    auto used_values(int root) const -> vector<std::set<int>>
+    {
+        vector<std::set<int>> result(pattern_size);
+        vector<char> seen(statement.nodes.size(), 0);
+        vector<int> stack{root};
+        seen[root] = 1;
+        while (! stack.empty()) {
+            auto & node = statement.nodes[stack.back()];
+            stack.pop_back();
+            for (auto & [u, t] : node.assignment)
+                result[u].insert(t);
+            for (auto & u : node.variables)
+                result[u].insert(node.values.begin(), node.values.end());
+            for (auto & c : node.children)
+                if (! seen[c]) {
+                    seen[c] = 1;
+                    stack.push_back(c);
+                }
+        }
+        return result;
+    }
 
     auto sub_gate_names(int node) const -> vector<string>
     {
@@ -677,6 +702,34 @@ auto SplitProof::finish(int root) -> void
     if (! _imp->injectivity_lemmas.empty())
         proof.emit_proof_directive("del id" + ids(_imp->injectivity_lemmas) + " ;");
 
+    // Most of a large target's values are never used: no solution puts this pattern vertex
+    // there. So first, for each pattern vertex, rule all of those out at once: by unit
+    // propagation from the root it is at one of the values the statement gives it, and adding
+    // the at most one over y, and the copies, leaves every other x false. Every adjacency row
+    // headed by one of these, and every injectivity pair with one, is then immediate, instead
+    // of each needing a propagation through the whole statement.
+    proof.emit_proof_directive("% values that no solution uses");
+    auto used = _imp->used_values(root);
+    vector<long> unused_line(n, 0);
+    auto emit_unused = [&](int p) -> long {
+        string at_used = "rup";
+        for (auto & t : used[p])
+            at_used += " 1 " + y(p, t);
+        auto at_used_line = proof.emit_proof_line(at_used + " >= 1 ;");
+        string line = "pol " + to_string(at_used_line) + " " + to_string(_imp->y_at_most_one[p]) + " +";
+        for (int t = 0; t < _imp->target_size; ++t)
+            if (! used[p].contains(t))
+                line += " " + to_string(_imp->x_implies_y[p][t]) + " +";
+        auto result = proof.emit_proof_line(line + " ;");
+        return result;
+    };
+    for (int p = 0; p < n; ++p)
+        if (std::ssize(used[p]) < _imp->target_size) {
+            unused_line[p] = emit_unused(p);
+            proof.emit_proof_directive("core id " + to_string(unused_line[p]) + " ;");
+            proof.emit_proof_directive("del id " + to_string(unused_line[p] - 1) + " ;");
+        }
+
     // Every adjacency row goes by unit propagation from the root: under the negated row,
     // every cube that puts its first vertex where the row says has its second vertex
     // somewhere the row rules out.
@@ -684,14 +737,19 @@ auto SplitProof::finish(int root) -> void
     for (auto & label : _imp->hom_proofs->model_adjacency_labels())
         proof.emit_proof_directive("del id " + label + " ;");
 
-    // Each injectivity row: for each pair of pattern vertices, not both at t, by unit
-    // propagation from the root. Within a cube that is immediate. Across the components of
-    // a split, two vertices that could both be at t are recorded at t, and the split never
-    // pairs two signatures that both put a vertex there. Then recover the at most one
-    // from the pairs.
+    // Each injectivity row: for each pair of pattern vertices that some solution puts at t,
+    // not both at t, by unit propagation from the root. Within a cube that is immediate.
+    // Across the components of a split, two vertices that could both be at t are recorded at
+    // t, and the split never pairs two signatures that both put a vertex there. Then recover
+    // the at most one from the pairs. The other vertices are not at t, as above.
     proof.emit_proof_directive("% the root implies injectivity");
     for (auto & [t, label] : proof.injectivity_labels()) {
-        if (n < 2) {
+        vector<int> here;
+        for (int p = 0; p < n; ++p)
+            if (used[p].contains(t))
+                here.push_back(p);
+        int k_here = here.size();
+        if (k_here < 2) {
             proof.emit_proof_directive("del id " + label + " ;");
             continue;
         }
@@ -700,22 +758,39 @@ auto SplitProof::finish(int root) -> void
         auto negated = "@sneg" + to_string(t);
         proof.emit_proof_line(negated + " pol -1 ;");
 
-        auto pair_label = [&](int u, int v) { return "@sp" + to_string(t) + "_" + to_string(u) + "_" + to_string(v); };
-        for (int u = 0; u < n; ++u)
-            for (int v = u + 1; v < n; ++v)
-                proof.emit_proof_line(pair_label(u, v) + " rup 1 ~" + x(u, t) + " 1 ~" + x(v, t) + " >= 1 ;");
+        auto pair_label = [&](int i, int j) { return "@sp" + to_string(t) + "_" + to_string(here[i]) + "_" + to_string(here[j]); };
+        for (int i = 0; i < k_here; ++i)
+            for (int j = i + 1; j < k_here; ++j)
+                proof.emit_proof_line(pair_label(i, j) + " rup 1 ~" + x(here[i], t) + " 1 ~" + x(here[j], t) + " >= 1 ;");
 
         // at most one, from the pairs, a vertex at a time
         proof.emit_proof_line("@samo" + to_string(t) + "_2 pol " + pair_label(0, 1) + " ;");
-        for (int k = 2; k < n; ++k) {
+        for (int k = 2; k < k_here; ++k) {
             string line = "@samo" + to_string(t) + "_" + to_string(k + 1) + " pol @samo" + to_string(t) + "_" + to_string(k) + " " + to_string(k - 1) + " *";
             for (int i = 0; i < k; ++i)
                 line += " " + pair_label(i, k) + " +";
             proof.emit_proof_line(line + " " + to_string(k) + " d ;");
         }
-        proof.emit_proof_line("pol @samo" + to_string(t) + "_" + to_string(n) + " " + negated + " + ;");
+        proof.emit_proof_line("pol @samo" + to_string(t) + "_" + to_string(k_here) + " " + negated + " + ;");
+        // that leaves one of the others at t, if there are any
+        if (k_here < n) {
+            string hints = " -1";
+            for (int p = 0; p < n; ++p)
+                if (! used[p].contains(t))
+                    hints += " " + to_string(unused_line[p]);
+            proof.emit_proof_line("rup >= 1 :" + hints + " ;");
+        }
         proof.emit_proof_directive("qed : -1 ;");
     }
+
+    // the same steps again show that those facts follow from what is left
+    for (int p = 0; p < n; ++p)
+        if (unused_line[p]) {
+            auto negated = proof.begin_deletion_subproof("del id " + to_string(unused_line[p]) + " : : subproof");
+            auto again = emit_unused(p);
+            proof.emit_proof_line("pol " + to_string(negated) + " " + to_string(again) + " + ;");
+            proof.emit_proof_directive("qed : -1 ;");
+        }
 
     // The exactly-one rows over x follow from the ones over y and the copies.
     proof.emit_proof_directive("% the exactly-one rows over x follow from the ones over y");
