@@ -41,6 +41,7 @@ apart matters:
 | `--split-components` with proof logging, without `--split-statement` | Proof logging with splitting into components needs a counting statement |
 | `--split-components` with `--locally-injective` | Splitting into components cannot be used with local injectivity |
 | `--split-statement` without `--split-components` | `--split-statement needs --split-components` |
+| `--split-table-limit` without `--split-components`, or `--split-pair-limit` or `--split-waste-percent` without `--split-table-limit` | …needs… |
 | `--split-components` with `--induced` | …cannot be used with induced mappings |
 | `--split-components` with threads, restarts or `--staged` | …needs a sequential search without restarts |
 | `--split-components` with less-constraints | …cannot be used with less-constraints |

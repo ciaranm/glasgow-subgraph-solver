@@ -97,6 +97,15 @@ namespace gss::innards
         // Delete these derived lines.
         auto forget(const std::vector<long> & lines) -> void;
 
+        // For work that may be abandoned. Everything here since the matching start_tentative()
+        // either stays, or is taken back: the statement's nodes are removed, and the proof
+        // deletes, checked, every line at level 0 and every gate, so that their names can be
+        // used again. Nothing from after it may be used once it has been taken back, and the
+        // proof's lines at the search's own levels must have gone first. These nest.
+        auto start_tentative() -> void;
+        auto keep_tentative() -> void;
+        auto take_back_tentative() -> void;
+
         // The search found solutions, and the proof has derived that the root holds. Turn
         // the core into exactly the statement's tagged formula, and conclude that it is
         // equienumerable with the input.

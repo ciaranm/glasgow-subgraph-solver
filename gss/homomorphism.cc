@@ -889,8 +889,6 @@ auto gss::solve_homomorphism_problem(
             throw UnsupportedConfiguration{"Splitting into components needs a sequential search without restarts, use --restarts none and no --staged"};
         if (! params.pattern_less_constraints.empty() || ! params.target_occur_less_constraints.empty())
             throw UnsupportedConfiguration{"Splitting into components cannot be used with less-constraints"};
-        if (params.split_table_limit && params.split_statement)
-            throw UnsupportedConfiguration{"Abandoning splits cannot be used with a counting statement"};
     }
 
     // start by setting up proof logging, if necessary

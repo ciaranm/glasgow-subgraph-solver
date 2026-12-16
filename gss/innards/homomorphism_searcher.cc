@@ -200,6 +200,43 @@ namespace gss::innards
         // reaching HomomorphismParams::split_cache_limit.
         unsigned long long bytes = 0, clears = 0;
 
+        // While a split that could be abandoned is under way, the results added since the
+        // outermost such split began. If one is abandoned, those from inside it go with it:
+        // with a counting statement, they are made of nodes that are being taken back, and
+        // without one, they go too, so that the search is the same either way.
+        struct Inserted
+        {
+            bool is_split;
+            const CacheKey * key;
+            unsigned long long bytes;
+        };
+        vector<Inserted> inserted;
+        unsigned tentative = 0;
+        unsigned long long evictions = 0;
+
+        auto note_inserted(bool is_split, const CacheKey & key, unsigned long long entry_bytes) -> void
+        {
+            if (tentative)
+                inserted.push_back(Inserted{is_split, &key, entry_bytes});
+        }
+
+        // Everything since there were this many, unless the caches have been emptied since
+        // then, in which case everything.
+        auto evict_since(std::size_t start, unsigned long long clears_then) -> void
+        {
+            if (clears != clears_then)
+                start = 0;
+            for (; inserted.size() > start; inserted.pop_back()) {
+                auto & i = inserted.back();
+                if (i.is_split)
+                    splits.erase(splits.find(*i.key));
+                else
+                    components.erase(components.find(*i.key));
+                bytes -= i.bytes;
+                ++evictions;
+            }
+        }
+
         // Make room for an entry of about this many bytes: emptying the caches loses only
         // the work in them, since every entry can be worked out again.
         auto make_room(unsigned long long entry_bytes, unsigned long long limit) -> void
@@ -208,6 +245,7 @@ namespace gss::innards
                 splits.clear();
                 components.clear();
                 too_large.clear();
+                inserted.clear();
                 bytes = 0;
                 ++clears;
             }
@@ -582,6 +620,7 @@ auto HomomorphismSearcher::add_extra_stats(std::list<std::string> & stats) const
         stats.push_back("split_delivered_entries = " + to_string(_delivered_entries));
         stats.push_back("split_most_table_entries = " + to_string(_most_table_entries));
         if (params.split_table_limit) {
+            stats.push_back("split_cache_evictions = " + to_string(_split_caches ? _split_caches->evictions : 0));
             stats.push_back("split_tried = " + to_string(_tried_splits));
             stats.push_back("split_tried_and_made = " + to_string(_tried_and_made));
             stats.push_back("split_abandoned = " + to_string(_abandoned_splits));
@@ -1425,7 +1464,8 @@ auto HomomorphismSearcher::split_into_components(
                 if (auto bytes = approximate_bytes(component_key, *tables[s]); worth_caching(bytes)) {
                     searched.table = tables[s];
                     _split_caches->make_room(bytes, params.split_cache_limit);
-                    _split_caches->components.emplace(move(component_key), move(searched));
+                    auto where = _split_caches->components.emplace(move(component_key), move(searched)).first;
+                    _split_caches->note_inserted(false, where->first, bytes);
                 }
             }
 
@@ -1742,7 +1782,37 @@ auto HomomorphismSearcher::split_into_components(
             _table_limit = _table_entries + *params.split_table_limit;
         _work_limit = std::min(_work_limit, double(work_before) + waste_allowed - double(_wasted_work));
     }
+
+    // Any split can be abandoned inside an attempt, since it is under the attempt's limits.
+    const bool could_be_abandoned = _table_limit != std::numeric_limits<unsigned long long>::max();
+    const auto inserted_before = _split_caches->inserted.size();
+    const auto clears_before = _split_caches->clears;
+    if (could_be_abandoned) {
+        ++_split_caches->tentative;
+        if (_split_proof)
+            _split_proof->start_tentative();
+        // the root's node starts out at level 0, which nothing wipes
+        if (proof)
+            proof->start_level(depth + 1);
+    }
     auto outcome = count_and_combine();
+    if (could_be_abandoned) {
+        if (Outcome::TooLarge == outcome) {
+            // what the component searches left at this node's level and below mentions
+            // what is about to go, and nothing else has been logged there yet
+            if (proof) {
+                proof->back_up_to_level(depth + 1);
+                proof->forget_level(depth + 1);
+            }
+            if (_split_proof)
+                _split_proof->take_back_tentative();
+            _split_caches->evict_since(inserted_before, clears_before);
+        }
+        else if (_split_proof)
+            _split_proof->keep_tentative();
+        if (0 == --_split_caches->tentative)
+            _split_caches->inserted.clear();
+    }
     const bool ran_out_of_work = out_of_work(nodes);
     _table_limit = enclosing_table_limit;
     _work_limit = enclosing_work_limit;
@@ -1787,7 +1857,9 @@ auto HomomorphismSearcher::split_into_components(
     count_split();
     if (auto bytes = approximate_bytes(split_key, *result.combined); worth_caching(bytes)) {
         _split_caches->make_room(bytes, params.split_cache_limit);
-        return deliver(_split_caches->splits.emplace(move(split_key), move(result)).first->second);
+        auto where = _split_caches->splits.emplace(move(split_key), move(result)).first;
+        _split_caches->note_inserted(true, where->first, bytes);
+        return deliver(where->second);
     }
     return deliver(result);
 }

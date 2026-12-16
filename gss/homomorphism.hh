@@ -151,8 +151,7 @@ namespace gss
 
         /// With split_components, also try splits over its threshold, and abandon one for an
         /// ordinary search node if the tables it builds, with those of any splits inside it,
-        /// hold more than this many entries between them. Not with split_statement, since what an abandoned
-        /// split has written to a statement or a proof cannot be taken back.
+        /// hold more than this many entries between them.
         std::optional<unsigned long long> split_table_limit;
 
         /// With split_table_limit, also abandon a split over the threshold rather than take a
