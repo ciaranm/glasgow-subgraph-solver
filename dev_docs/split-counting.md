@@ -187,7 +187,8 @@ A split under S that is inside an attempt is under the attempt's limits too. The
 attempts from costing too much:
 
 - The allowance is whatever is left of `split_waste_percent` of all the work so far, and an attempt
-  is only made when at least half of that is left, so attempts get longer as the search does. Work in
+  is only made when at least half of that is left, so attempts get longer as the search does. To
+  start it off, the work so far counts as 10^7 more than it is, or about 10^4 nodes. Work in
   an abandoned attempt is wasted, and so is counting the solutions of some components of a split
   when another turns out to have none.
 - Below a node whose split was abandoned, the number of signatures has to come at least half way

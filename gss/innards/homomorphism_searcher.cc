@@ -1026,13 +1026,13 @@ auto HomomorphismSearcher::split_into_components(
 
     // With a limit on the tables' sizes, a split over the threshold is an attempt: if it
     // turns out too large, this is an ordinary search node after all. Nothing outside the
-    // split has changed by then, except for the caches, whose entries are all good.
+    // split has changed by then, except for what is taken back when it is abandoned.
     const double log_threshold = std::log2(double(*params.split_components));
     const bool attempt = *log_signatures > log_threshold;
     // What an attempt may cost is whatever is left of the waste allowed, and there is only
     // another once at least half of that is left, so attempts get longer as the search does.
     const auto work_before = work_done(nodes);
-    const double waste_allowed = double(params.split_waste_percent) / 100.0 * double(work_before + 100'000'000);
+    const double waste_allowed = double(params.split_waste_percent) / 100.0 * double(work_before + 10'000'000);
     if (attempt && double(_wasted_work) > waste_allowed / 2) {
         ++_held_back;
         return nullopt;
