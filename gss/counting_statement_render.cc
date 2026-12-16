@@ -38,6 +38,10 @@ namespace
         const CountingStatementNames & names;
         vector<bool> named;
 
+        // Named nodes that are written in place after all, because their names would only be
+        // mentioned once. Each has only one table in its definition.
+        vector<bool> in_place;
+
         auto count(int node) const -> const loooong &
         {
             return statement.nodes.at(node).count;
@@ -223,48 +227,123 @@ namespace
             return "{" + list(n.variables, names.variable) + (n.values.size() == n.variables.size() ? "} = {" : "} distinct in {") + list(n.values, names.value) + "}";
         }
 
-        // One table of alternatives, on one line: its fixed values, a table of the rest, and its
-        // names, with how many objects it has.
-        auto table_text(const Table & table) const -> string
+        // A node's alternatives, with what every one of them assigns alike taken out.
+        struct Definition
         {
-            vector<bool> fixed(table.variables.size(), true);
-            for (auto & row : table.rows)
-                for (unsigned i = 0; i < row.size(); ++i)
-                    if (row[i] != table.rows.front()[i])
-                        fixed[i] = false;
+            vector<pair<int, int>> common;
+            vector<Table> tables;
+        };
 
-            vector<string> parts;
-            string fixed_part;
-            for (unsigned i = 0; i < table.variables.size(); ++i)
-                if (fixed[i])
-                    fixed_part += (fixed_part.empty() ? "" : " ") + names.variable(table.variables[i]) + "->" + names.value(table.rows.front()[i]);
-            if (! fixed_part.empty())
-                parts.push_back("(" + fixed_part + ")");
+        auto define(int node) const -> Definition
+        {
+            auto alternatives = expand(node, true);
+            for (auto & a : alternatives)
+                std::sort(a.cube.begin(), a.cube.end());
 
+            Definition result;
+            auto & common = result.common;
+            common = alternatives.front().cube;
+            for (auto & a : alternatives) {
+                vector<pair<int, int>> both;
+                std::set_intersection(common.begin(), common.end(), a.cube.begin(), a.cube.end(), std::back_inserter(both));
+                common = std::move(both);
+            }
+            if (1 == alternatives.size())
+                common.clear();
+
+            map<pair<vector<int>, pair<vector<int>, vector<int>>>, unsigned> table_of;
+            for (auto & a : alternatives) {
+                vector<int> variables, row;
+                for (auto & assignment : a.cube)
+                    if (! std::binary_search(common.begin(), common.end(), assignment)) {
+                        variables.push_back(assignment.first);
+                        row.push_back(assignment.second);
+                    }
+                std::sort(a.distincts.begin(), a.distincts.end());
+                auto key = pair{variables, pair{a.names, a.distincts}};
+                auto [where, inserted] = table_of.emplace(key, unsigned(result.tables.size()));
+                if (inserted)
+                    result.tables.push_back(Table{std::move(variables), a.names, a.distincts, {}});
+                result.tables[where->second].rows.push_back(std::move(row));
+            }
+            return result;
+        }
+
+        // A table as a product: its fixed values, blocks for the rest and its distinct nodes,
+        // each with its first variable, and its names, with how many objects it has.
+        struct Product
+        {
+            vector<pair<int, int>> fixed;
+            vector<pair<int, string>> blocks, distincts;
+            vector<int> names;
+            loooong objects{1};
+        };
+
+        auto add_to_product(Product & product, const Table & table) const -> void
+        {
             vector<unsigned> free;
             for (unsigned i = 0; i < table.variables.size(); ++i)
-                if (! fixed[i])
+                if (std::all_of(table.rows.begin(), table.rows.end(), [&](const auto & row) { return row[i] == table.rows.front()[i]; }))
+                    product.fixed.emplace_back(table.variables[i], table.rows.front()[i]);
+                else
                     free.push_back(i);
             for (auto & block : factor_table(table.rows, free))
-                parts.push_back(block_text(table, block));
+                product.blocks.emplace_back(table.variables[block.front()], block_text(table, block));
 
-            loooong objects{(unsigned long)table.rows.size()};
+            product.objects *= loooong{(unsigned long)table.rows.size()};
             for (auto & d : table.distincts) {
-                parts.push_back(distinct_text(d));
-                objects *= count(d);
+                product.distincts.emplace_back(statement.nodes.at(d).variables.front(), distinct_text(d));
+                product.objects *= count(d);
             }
-            for (auto & n : table.names) {
-                parts.push_back(name(n));
-                objects *= count(n);
-            }
+            for (auto & n : table.names)
+                if (in_place[n]) {
+                    auto definition = define(n);
+                    product.fixed.insert(product.fixed.end(), definition.common.begin(), definition.common.end());
+                    add_to_product(product, definition.tables.front());
+                }
+                else {
+                    product.names.push_back(n);
+                    product.objects *= count(n);
+                }
+        }
 
+        auto product_of(const Table & table) const -> Product
+        {
+            Product product;
+            add_to_product(product, table);
+            std::sort(product.fixed.begin(), product.fixed.end());
+            std::sort(product.blocks.begin(), product.blocks.end());
+            std::sort(product.distincts.begin(), product.distincts.end());
+            return product;
+        }
+
+        auto fixed_text(const vector<pair<int, int>> & fixed) const -> string
+        {
+            string result;
+            for (auto & [u, t] : fixed)
+                result += (result.empty() ? "" : " ") + names.variable(u) + "->" + names.value(t);
+            return "(" + result + ")";
+        }
+
+        // One table of alternatives, on one line.
+        auto product_text(const Product & product) const -> string
+        {
+            vector<string> parts;
+            if (! product.fixed.empty())
+                parts.push_back(fixed_text(product.fixed));
+            for (auto & [_, text] : product.blocks)
+                parts.push_back(text);
+            for (auto & [_, text] : product.distincts)
+                parts.push_back(text);
+            for (auto & n : product.names)
+                parts.push_back(name(n));
             if (parts.empty())
                 parts.push_back("()");
             string line;
             for (auto & p : parts)
                 line += (line.empty() ? "" : " * ") + p;
             ostringstream objects_text;
-            objects_text << objects;
+            objects_text << product.objects;
             return line + "  [" + objects_text.str() + "]";
         }
 
@@ -309,61 +388,30 @@ namespace
 
         auto write_definition(ostream & out, int node, deque<int> & queue, vector<bool> & queued) const -> void
         {
-            auto alternatives = expand(node, true);
-            for (auto & a : alternatives) {
-                std::sort(a.cube.begin(), a.cube.end());
-                for (auto & n : a.names)
+            auto definition = define(node);
+            auto & common = definition.common;
+            vector<Product> products;
+            for (auto & table : definition.tables) {
+                products.push_back(product_of(table));
+                for (auto & n : products.back().names)
                     if (! queued[n]) {
                         queued[n] = true;
                         queue.push_back(n);
                     }
             }
 
-            // what every alternative assigns alike is written once, in front
-            vector<pair<int, int>> common = alternatives.front().cube;
-            for (auto & a : alternatives) {
-                vector<pair<int, int>> both;
-                std::set_intersection(common.begin(), common.end(), a.cube.begin(), a.cube.end(), std::back_inserter(both));
-                common = std::move(both);
-            }
-            if (1 == alternatives.size())
-                common.clear();
-
-            vector<Table> tables;
-            map<pair<vector<int>, pair<vector<int>, vector<int>>>, unsigned> table_of;
-            for (auto & a : alternatives) {
-                vector<int> variables, row;
-                for (auto & assignment : a.cube)
-                    if (! std::binary_search(common.begin(), common.end(), assignment)) {
-                        variables.push_back(assignment.first);
-                        row.push_back(assignment.second);
-                    }
-                std::sort(a.distincts.begin(), a.distincts.end());
-                auto key = pair{variables, pair{a.names, a.distincts}};
-                auto [where, inserted] = table_of.emplace(key, unsigned(tables.size()));
-                if (inserted)
-                    tables.push_back(Table{std::move(variables), a.names, a.distincts, {}});
-                tables[where->second].rows.push_back(std::move(row));
-            }
-
             ostringstream head_stream;
             head_stream << name(node) << " [" << count(node) << "] = ";
             auto head = head_stream.str();
-            if (1 == tables.size() && common.empty()) {
-                write_wrapped(out, head + table_text(tables.front()), 0, "    ");
+            if (1 == products.size()) {
+                write_wrapped(out, head + (common.empty() ? "" : fixed_text(common) + " * ") + product_text(products.front()), 0, "    ");
                 return;
             }
 
-            string common_text;
-            for (auto & [u, t] : common)
-                common_text += (common_text.empty() ? "" : " ") + names.variable(u) + "->" + names.value(t);
-            if (1 == tables.size()) {
-                write_wrapped(out, head + "(" + common_text + ") * " + table_text(tables.front()), 0, "    ");
-                return;
-            }
-            write_wrapped(out, head + (common.empty() ? "" : "(" + common_text + ") * ") + "one of", 0, "    ");
-            for (auto & table : tables)
-                write_wrapped(out, "  | " + table_text(table), 0, "        ");
+            // what every alternative assigns alike is written once, in front
+            write_wrapped(out, head + (common.empty() ? "" : fixed_text(common) + " * ") + "one of", 0, "    ");
+            for (auto & product : products)
+                write_wrapped(out, "  | " + product_text(product), 0, "        ");
         }
     };
 }
@@ -388,8 +436,9 @@ auto gss::render_counting_statement(ostream & out, const CountingStatement & sta
     // by another child of an and with more than one object. A node with one object is a
     // single assignment, and a distinct node is a single set, and both are always written
     // out.
-    Renderer renderer{statement, names, vector<bool>(n, false)};
+    Renderer renderer{statement, names, vector<bool>(n, false), vector<bool>(n, false)};
     loooong one{1};
+    vector<bool> multiplied(n, false);
     for (unsigned i = 0; i < n; ++i) {
         if (! reached[i] || nodes[i].kind != CountingNodeKind::And)
             continue;
@@ -400,12 +449,28 @@ auto gss::render_counting_statement(ostream & out, const CountingStatement & sta
         if (many >= 2)
             for (auto & c : nodes[i].children)
                 if (one < nodes[c].count && nodes[c].kind != CountingNodeKind::Distinct)
-                    renderer.named[c] = true;
+                    renderer.named[c] = multiplied[c] = true;
     }
     for (unsigned i = 0; i < n; ++i)
         if (reached[i] && one < nodes[i].count && parents[i] >= 2 && nodes[i].kind != CountingNodeKind::Distinct)
             renderer.named[i] = true;
     renderer.named.at(statement.root) = true;
+
+    // The alternatives of a table are written together, so a node can be shared between them
+    // and still only be mentioned once. If it has a name only for being shared, and is
+    // itself one table, it goes in place of the mention.
+    vector<unsigned> mentions(n, 0);
+    for (unsigned i = 0; i < n; ++i)
+        if (renderer.named[i]) {
+            auto tables = renderer.define(i).tables;
+            renderer.in_place[i] = 1 == tables.size() && ! multiplied[i] && int(i) != statement.root;
+            for (auto & table : tables)
+                for (auto & name : table.names)
+                    ++mentions[name];
+        }
+    for (unsigned i = 0; i < n; ++i)
+        if (mentions[i] >= 2)
+            renderer.in_place[i] = false;
 
     deque<int> queue{statement.root};
     vector<bool> queued(n, false);

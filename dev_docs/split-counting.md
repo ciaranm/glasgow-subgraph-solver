@@ -65,12 +65,11 @@ C first, which fixes D and U by propagation, and then splits. Its counting state
 root [28] = (G->1 H->4) * one of
   | (C->6 D->2 U->3) * n2 * n18  [12]
   | (C->7 D->2 U->3) * n18 * n24  [12]
-  | (C->8 D->3 U->2) * {A B} = {9 10} * n37  [4]
+  | (C->8 D->3 U->2 V->17) * {A B} = {9 10} * (W X Y Z) in {(13 14 15 16) (16 15 14 13)}  [4]
 n2 [2] = {A B} = {5 7}  [2]
 n18 [6] = (V W X Y Z) in {(8 9 10 11 12) (8 12 11 10 9) (12 8 9 10 11) (12 11 10 9 8)
     (14 13 17 16 15) (14 15 16 17 13)}  [6]
 n24 [2] = {A B} = {5 6}  [2]
-n37 [2] = (V->17) * (W X Y Z) in {(13 14 15 16) (16 15 14 13)}  [2]
 ```
 
 `C->8` is one assignment, and `{A B} = {9 10}` is A and B at 9 and 10 in either order, so two
@@ -310,8 +309,10 @@ from inside the proof.
 
 `count_statement --render` (`gss/counting_statement_render.hh`) writes a statement for people
 to read, as definitions. A node gets a name if it has more than one object and is either
-shared or multiplied by another such node. Everything else is multiplied out in place. What all of a definition's alternatives assign alike is written once
-in front of them. Alternatives that differ only in their values become a table, and a table
+shared or multiplied by another such node. Everything else is multiplied out in place. A shared
+node whose name would only be mentioned once, because the alternatives that share it are written
+together, goes in place of the mention if it is a single line itself. What all of a definition's
+alternatives assign alike is written once in front of them. Alternatives that differ only in their values become a table, and a table
 is factored into the product of its projections where it is one, with a block that is every
 ordering of one set of values written as `{u v} = {3 4}`, and one that is every way of
 giving its vertices distinct values from a larger set as `{u v} distinct in {3 4 5}`. A
@@ -326,22 +327,28 @@ while going over one, it is gone over in order of key. The default value orderin
 though, and standard libraries turn the same random numbers into different choices, so for
 the same statement everywhere, fix it, as with `--value-ordering none`.
 
-For example, si2_b09m_m400.08 has 6,451,200 solutions. Its statement is 136 KB, and it renders
-in 20 lines, starting:
+For example, si2_b09m_m400.08 has 6,451,200 solutions. Its statement is 4 KB (137 KB before
+[sharing nodes](#sharing-nodes)), and the whole of it renders as:
 
 ```
 root [6451200] = (0->0 1->4 2->15 3->18 ...) * one of
+  | (7->137) * {12 16} = {182 329} * {23 25 28} = {86 109 155} * {32 34} = {8 78} *
+        {45 49} = {134 186} * {67 69} = {135 188} * {68 71} = {144 279} * {70 73} = {211 307} *
+        {47 51 52 54 55} = {156 200 203 235 306} * {78 79} distinct in {37 75 125 177 245 263 266
+        321}  [2580480]
   | (7->329) * {12 16} = {137 182} * {23 25 28} = {86 109 155} * {32 34} = {8 78} *
         {45 49} = {134 186} * {67 69} = {135 188} * {68 71} = {144 279} * {70 73} = {211 307} *
-        n2  [1935360]
-  | ...
-n2 [5040] = {47 51 52 54 55} = {156 200 203 235 306} * {78 79} distinct in {1 41 90 98 104 216
-    284}  [5040]
+        {47 51 52 54 55} = {156 200 203 235 306} * {78 79} distinct in {1 41 90 98 104 216
+        284}  [1935360]
+  | (7->182) * {12 16} = {137 329} * {23 25 28} = {86 109 155} * {32 34} = {8 78} *
+        {45 49} = {134 186} * {67 69} = {135 188} * {68 71} = {144 279} * {70 73} = {211 307} *
+        {47 51 52 54 55} = {156 200 203 235 306} * {78 79} distinct in {1 41 46 90 267 371
+        374}  [1935360]
 ```
 
-Without free sets (see [Interchangeable vertices](#interchangeable-vertices)) it renders in 64
-lines: in place of `n2`, seven alternatives, one per value of vertex 78, each with 79 at one of
-the other six and a further node for the permutation.
+Sharing can also make a rendering longer. Every ordering of a set of values is only recognised when
+it is multiplied out in one table, and when the search finds one a vertex at a time, its nodes for
+what is left are shared, and have names.
 
 ## Restrictions and testing
 
