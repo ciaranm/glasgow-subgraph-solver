@@ -75,13 +75,13 @@ namespace gss::innards
 
     using DuplicateSolutionFilterer = const std::function<auto(const HomomorphismAssignments &)->bool>;
 
-    struct ComponentTally;
+    struct ComponentTable;
     struct SplitCaches;
     struct SplitScreen;
     class SplitProof;
 
     // With a counting statement (see SplitProof), what a search node hands back to its
-    // parent: for each signature of the solutions below it (empty when not inside a split's
+    // parent: for each footprint of the solutions below it (empty when not inside a split's
     // component), the statement node they lie in, over the vertices unassigned at the node,
     // or -1 if there are none of those and the node is a solution.
     using StatementEntries = std::vector<std::pair<std::vector<int>, int>>;
@@ -128,9 +128,9 @@ namespace gss::innards
         auto note_saved_assignment(const HomomorphismAssignments & assignments, std::size_t size) -> void;
         auto weighted_degree(unsigned v) const -> double;
 
-        // While one component of a split is being searched, its solutions go into this tally
+        // While one component of a split is being searched, its solutions go into this table
         // rather than into the solution count (see split_into_components). Null otherwise.
-        ComponentTally * _tally = nullptr;
+        ComponentTable * _table = nullptr;
         unsigned long long _splits = 0, _nested_splits = 0;
 
         // When splitting, search nodes whose last unassigned vertex was counted directly.
@@ -149,20 +149,20 @@ namespace gss::innards
         auto statement_line(const HomomorphismAssignments & assignments, const std::vector<std::string> & literals) -> long;
 
         // After a child of a search node has returned, with the child's assignments still
-        // made: add its statement nodes to the node's, by signature, and derive that the
+        // made: add its statement nodes to the node's, by footprint, and derive that the
         // child's decision leads to one of them.
         auto add_contributions(const HomomorphismAssignments & assignments, std::size_t assignments_size,
             std::map<std::vector<int>, std::vector<std::pair<int, int>>> & contributions) -> void;
 
         // With a counting statement, once all of a search node's children have returned:
-        // the node's entries, one per signature, each the or of its children's contributions
+        // the node's entries, one per footprint, each the or of its children's contributions
         // told apart by the branching vertex, and the line deriving that the decisions lead to
         // one of them.
         auto finish_statement_node(const HomomorphismAssignments & assignments, unsigned branch_v,
             const std::map<std::vector<int>, std::vector<std::pair<int, int>>> & contributions) -> void;
 
-        // With a tally, the signature of the current assignments.
-        auto tally_key(const HomomorphismAssignments & assignments) const -> std::vector<int>;
+        // With a table, the footprint of the current assignments.
+        auto footprint(const HomomorphismAssignments & assignments) const -> std::vector<int>;
 
         // When splitting, a search node with only one vertex left unassigned: every value in
         // its domain is a solution, so count them without a search node for each.
