@@ -1,7 +1,7 @@
 #!/bin/bash
 # Staged splitting must not carry the first round's nogoods into the second round. On this
 # instance, with them let in (might_have_watches true under --split-components), a nogood
-# that cites a decision above a split prunes a component's tally, the pruned tally is used
+# that cites a decision above a split prunes a component's table, the pruned table is used
 # again from the cache where that decision was different, and the count comes out as 14886
 # rather than 14890, for every first round of 2 to 40 backtracks. See "Staging" in
 # dev_docs/split-counting.md. The value ordering is fixed, because the default one is random

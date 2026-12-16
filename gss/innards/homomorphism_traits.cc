@@ -53,8 +53,8 @@ auto gss::innards::might_have_watches(const HomomorphismParams & params) -> bool
     // vertices unassigned at a split is not. A component's search is proved under an
     // assumption that says only what its domains are, and its result is cached under those
     // domains, but a nogood propagated inside it can cite a decision above the split. It
-    // then removes solutions from the component's tally that lead nowhere under that
-    // decision, because of another component, but that are needed where the tally is used
+    // then removes solutions from the component's table that lead nowhere under that
+    // decision, because of another component, but that are needed where the table is used
     // again and the decision was different: an undercount, which
     // test-instances/split_staged_nogood.bash shows. So splitting never records nogoods,
     // and its staged first round gives up at its first solution instead (see

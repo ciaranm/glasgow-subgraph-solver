@@ -273,7 +273,7 @@ if(VERIPB_EXECUTABLE)
 
     # Counting by splitting into components inside the search, with a statement and its
     # proof (dev_docs/split-counting.md): counts, statements and proofs on random sparse
-    # patterns, two fixed instances that need the signature lemmas, and the worked example.
+    # patterns, two fixed instances that need the footprint lemmas, and the worked example.
     add_test(NAME split_proof_sweep
         COMMAND ${CMAKE_SOURCE_DIR}/test-instances/split_proof_sweep.bash
             $<TARGET_FILE:glasgow_subgraph_solver> ${VERIPB_EXECUTABLE}

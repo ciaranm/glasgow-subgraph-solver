@@ -10,8 +10,8 @@
 #
 # Patterns have four to seven vertices and are sparse, so that the search often splits
 # them, and targets have five to seven. A third of the instances have loops, and a third
-# are non-injective. The signature-space bound cycles through 1, 4, 64 and a million, so
-# that some splits are refused, some accepted with a few shared images, and some nested.
+# are non-injective. The bound on footprints cycles through 1, 4, 64 and a million, so
+# that some splits are refused, some accepted with a small clash set, and some nested.
 # Every other instance is also run staged, alternately with a first round of one backtrack
 # and the default. That round does not split and gives up at its first solution, so it
 # either concludes that there are none, which needs no statement, or hands over to a second
@@ -140,10 +140,10 @@ done
 
 # Fixed instances, from a larger random search, where a split's combining step rejects a
 # pair of entries that are both disjunctions. Unit propagation cannot see from either
-# entry's node alone where it puts the vertices they collide on, so these are the
-# instances whose proofs need the signature lemmas.
+# entry's node alone where it puts the vertices they clash on, so these are the
+# instances whose proofs need the footprint lemmas.
 fixed="$(dirname "$0")/split"
-for name in or_or_collision_1 or_or_collision_2; do
+for name in or_or_clash_1 or_or_clash_2; do
     check "${name}" "${fixed}/${name}_pattern.lad" "${fixed}/${name}_target.lad" 1000000
 done
 

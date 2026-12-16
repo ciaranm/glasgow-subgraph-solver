@@ -354,7 +354,7 @@ TEST_CASE("random instances: splitting into components matches plain counting")
                 auto plain = solve_homomorphism_problem(pattern, target, params);
                 REQUIRE(plain.complete);
 
-                // The thresholds cover splitting only where nothing is recorded, a little,
+                // The thresholds cover splitting only where the clash set is empty, a little,
                 // and always. Without a limit, the caches are also run with room for one
                 // entry, so that they are emptied all the time.
                 for (auto [threshold, cache_limit] : {pair{1ull, 1ull << 30}, pair{64ull, 1ull << 30}, pair{4096ull, 1ull << 30},

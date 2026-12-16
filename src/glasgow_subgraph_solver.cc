@@ -107,7 +107,7 @@ auto main(int argc, char * argv[]) -> int
             ("k4", "Use 4-clique filtering (experimental)") //
             ("n-exact-path-graphs", "Specify number of exact path graphs", cxxopts::value<int>()) //
             ("decomposition", "Use decomposition") //
-            ("split-components", "When counting, count each component of the unassigned pattern vertices on its own wherever the images that components could share have at most this many combinations", cxxopts::value<unsigned long long>()) //
+            ("split-components", "When counting, count each component of the unassigned pattern vertices on its own wherever the clash set, the target vertices that two components could both use, allows at most this many footprints", cxxopts::value<unsigned long long>()) //
             ("split-cache-limit", "With --split-components, empty the caches of split results when they reach about this many bytes", cxxopts::value<unsigned long long>()) //
             ("split-statement", "With --split-components, write a counting statement to this file, a compressed form of the solutions that count_statement can render, and with --prove, prove the count by it (see dev_docs/counting-statements.md)", cxxopts::value<string>()) //
             ("cliques", "Use clique size constraints") //
