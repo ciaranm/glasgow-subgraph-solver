@@ -803,7 +803,7 @@ namespace
             // instead of logging each solution.
             unique_ptr<SplitProof> split_proof;
             if (params.split_components && params.split_statement) {
-                split_proof = make_unique<SplitProof>(proof, proof ? ctx.hom_proofs : nullptr, pattern.size(), target.size(), *params.split_statement);
+                split_proof = make_unique<SplitProof>(proof, proof ? ctx.hom_proofs : nullptr, pattern.size(), target.size(), *params.split_statement, params.split_cache_limit);
                 split_proof->begin();
             }
 
@@ -828,6 +828,7 @@ namespace
                 if (statement_root) {
                     split_proof->finish(*statement_root);
                     result.extra_stats.emplace_back("split_statement_file = " + *params.split_statement);
+                    split_proof->add_stats(result.extra_stats);
                 }
                 else if (proof) {
                     if (result.complete)

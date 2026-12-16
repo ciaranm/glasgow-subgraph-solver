@@ -14,6 +14,7 @@
 #include <set>
 #include <streambuf>
 #include <tuple>
+#include <unordered_map>
 
 using namespace gss;
 using namespace gss::innards;
@@ -212,6 +213,64 @@ struct SplitProof::Imp
 
     map<pair<vector<int>, vector<int>>, int> distincts;
 
+    // The cubes, conjunctions and disjunctions written so far, by everything that goes into
+    // them, so that one that comes up again is the node it was the first time. This is
+    // emptied when it would go over its limit, which only costs some sharing. Inside
+    // something tentative, what has been added since the outermost start is listed, in order
+    // of node, to go with it.
+    struct ContentsHash
+    {
+        auto operator()(const vector<int> & contents) const -> std::size_t
+        {
+            std::size_t result = contents.size();
+            for (auto i : contents)
+                result = (result * 1000003u) ^ std::size_t(i);
+            return result;
+        }
+    };
+    std::unordered_map<vector<int>, int, ContentsHash> written;
+    vector<pair<int, const vector<int> *>> tentatively_written;
+    unsigned long long written_bytes = 0, written_limit = 0, nodes_shared = 0;
+
+    static auto approximate_bytes(const vector<int> & contents) -> unsigned long long
+    {
+        return 64 + contents.size() * sizeof(int);
+    }
+
+    template <typename Write_>
+    auto shared_node(vector<int> contents, const Write_ & write) -> int
+    {
+        if (auto where = written.find(contents); where != written.end()) {
+            ++nodes_shared;
+            return where->second;
+        }
+
+        int node = write();
+        auto bytes = approximate_bytes(contents);
+        if (written_bytes + bytes > written_limit) {
+            written.clear();
+            tentatively_written.clear();
+            written_bytes = 0;
+        }
+        written_bytes += bytes;
+        auto where = written.emplace(move(contents), node).first;
+        if (! tentative.empty())
+            tentatively_written.emplace_back(node, &where->first);
+        return node;
+    }
+
+    auto forget_written_from(int node) -> void
+    {
+        for (; ! tentatively_written.empty() && tentatively_written.back().first >= node; tentatively_written.pop_back()) {
+            auto where = written.find(*tentatively_written.back().second);
+            written_bytes -= approximate_bytes(where->first);
+            written.erase(where);
+        }
+    }
+
+    // The (node, pattern vertex, target vertex) triples that derive_signatures has derived.
+    std::set<tuple<int, int, int>> signatures;
+
     // A distinct node's gate is the and of sub-gates, each defined over y, and shared
     // between nodes: "u is at one of these values", and "at most one of these vertices is
     // at t". Each at-most-one sub-gate holds, by the input's injectivity, and those facts,
@@ -351,9 +410,10 @@ struct SplitProof::Imp
 };
 
 SplitProof::SplitProof(const shared_ptr<Proof> & proof, HomomorphismProofs * hom_proofs, int pattern_size, int target_size,
-    const string & statement_file) :
+    const string & statement_file, unsigned long long sharing_limit) :
     _imp(make_unique<Imp>())
 {
+    _imp->written_limit = sharing_limit;
     _imp->proof = proof;
     _imp->hom_proofs = hom_proofs;
     _imp->pattern_size = pattern_size;
@@ -408,6 +468,12 @@ SplitProof::~SplitProof()
     }
 }
 
+auto SplitProof::add_stats(std::list<string> & stats) const -> void
+{
+    stats.push_back("statement_nodes = " + to_string(_imp->writer->number_of_nodes()));
+    stats.push_back("statement_nodes_shared = " + to_string(_imp->nodes_shared));
+}
+
 auto SplitProof::proving() const -> bool
 {
     return bool(_imp->proof);
@@ -456,7 +522,12 @@ auto SplitProof::cube(vector<pair<int, int>> assignment) -> int
     // the search's assignments can list a vertex more than once, always with the same value
     std::sort(assignment.begin(), assignment.end());
     assignment.erase(std::unique(assignment.begin(), assignment.end()), assignment.end());
-    return _imp->writer->add_cube(assignment);
+    vector<int> contents{int(CountingNodeKind::Cube)};
+    for (auto & [u, v] : assignment) {
+        contents.push_back(u);
+        contents.push_back(v);
+    }
+    return _imp->shared_node(move(contents), [&] { return _imp->writer->add_cube(assignment); });
 }
 
 auto SplitProof::conjunction(vector<int> children) -> int
@@ -464,7 +535,9 @@ auto SplitProof::conjunction(vector<int> children) -> int
     if (1 == children.size())
         return children[0];
     std::sort(children.begin(), children.end());
-    return _imp->writer->add_and(children);
+    vector<int> contents{int(CountingNodeKind::And)};
+    contents.insert(contents.end(), children.begin(), children.end());
+    return _imp->shared_node(move(contents), [&] { return _imp->writer->add_and(children); });
 }
 
 auto SplitProof::disjunction(const vector<int> & children, int vertex, const vector<int> & values) -> int
@@ -482,10 +555,16 @@ auto SplitProof::disjunction(const vector<int> & children, int vertex, const vec
         sorted_values.push_back(values.at(i));
     }
 
-    auto id = _imp->writer->add_or(sorted_children);
-    if (_imp->proof)
-        _imp->separators.emplace(id, pair{vertex, move(sorted_values)});
-    return id;
+    // What tells the children apart is a fact about the children, so if these have been told
+    // apart by another vertex before, that still does.
+    vector<int> contents{int(CountingNodeKind::Or)};
+    contents.insert(contents.end(), sorted_children.begin(), sorted_children.end());
+    return _imp->shared_node(move(contents), [&] {
+        auto id = _imp->writer->add_or(sorted_children);
+        if (_imp->proof)
+            _imp->separators.emplace(id, pair{vertex, move(sorted_values)});
+        return id;
+    });
 }
 
 auto SplitProof::distinct(const vector<int> & vertices, const vector<int> & values) -> int
@@ -600,8 +679,14 @@ auto SplitProof::derive_signatures(const vector<std::tuple<int, int, int>> & lem
         return;
     auto & proof = *_imp->proof;
     proof.at_level_zero([&] {
-        for (auto & [node, v, t] : lemmas)
+        for (auto & lemma : lemmas) {
+            // a shared node may have been here before
+            if (! _imp->signatures.insert(lemma).second)
+                continue;
+            auto & [node, v, t] = lemma;
             _imp->note_line(proof.emit_proof_line("rup 1 ~" + gate(node) + " 1 " + statement_variable(v, t) + " >= 1 ;"));
+            _imp->on_take_back([imp = _imp.get(), lemma] { imp->signatures.erase(lemma); });
+        }
     });
 }
 
@@ -628,6 +713,7 @@ auto SplitProof::keep_tentative() -> void
     if (_imp->tentative.empty()) {
         _imp->undo.clear();
         _imp->tentative_lines.clear();
+        _imp->tentatively_written.clear();
     }
 }
 
@@ -645,6 +731,7 @@ auto SplitProof::take_back_tentative() -> void
         _imp->proof->at_level_zero(go_back);
     else
         go_back();
+    _imp->forget_written_from(start.nodes);
     _imp->writer->take_back_from(start.nodes);
     _imp->pending_text.text.resize(start.text);
     _imp->tentative.pop_back();
@@ -1348,15 +1435,15 @@ auto SplitProof::finish_tagged(int root, long root_line) -> void
     auto & y_at_most_one = _imp->y_at_most_one;
 
     // Each node's parents, as (parent, position), in order of parent, so in the order of
-    // its selectors.
+    // its selectors. A shared node can have a great many.
     vector<vector<pair<int, int>>> parents(size);
     for (int p = 0; p < size; ++p)
         for (unsigned j = 0; j < nodes[p].children.size(); ++j)
             parents[nodes[p].children[j]].emplace_back(p, j);
     auto selector = [&](int p, int j) { return CountingNodeKind::And == nodes[p].kind ? a(p) : t(p, j); };
     auto selector_index = [&](int c, int p, int j) {
-        auto index = std::ranges::find(parents[c], pair{p, j}) - parents[c].begin();
-        if (index == std::ssize(parents[c]))
+        auto index = std::ranges::lower_bound(parents[c], pair{p, j}) - parents[c].begin();
+        if (index == std::ssize(parents[c]) || parents[c][index] != pair{p, j})
             throw ProofError{"node " + to_string(c) + " has no parent " + to_string(p) + " at position " + to_string(j)};
         return index;
     };

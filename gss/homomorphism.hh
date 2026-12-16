@@ -146,7 +146,9 @@ namespace gss
         std::optional<unsigned long long> split_components;
 
         /// With split_components, roughly how many bytes the caches of split and component
-        /// results may hold before they are emptied. Emptying them costs only time.
+        /// results may hold before they are emptied. Emptying them costs only time. With
+        /// split_statement, the table for writing each statement node only once has the same
+        /// limit, and emptying it can repeat nodes.
         unsigned long long split_cache_limit = 1ull << 30;
 
         /// With split_components, also try splits over its threshold, and abandon one for an

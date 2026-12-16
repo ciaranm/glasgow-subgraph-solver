@@ -448,6 +448,29 @@ proof relies on (`SplitProof::disjunction`):
   A −1 there means "at none of the recorded values that another child has", and at most one
   child of a trie node has it.
 
+### Sharing nodes
+
+The same node can come up many times: the same assignments below different decisions, or the
+combining of two tables from the caches done over again. So a node is only written the first
+time (`shared_node` in `split_proof.cc`), and after that it gets another parent. A node is looked
+up by its kind and contents: a cube's assignment, or the children. Since children are
+themselves shared, this finds equal subtrees from the bottom up. The ending also needs the vertex
+that tells an `or`'s children apart, and their values there, but those are facts about the children,
+so the ones from the first time are as good as any.
+
+This is sound because a gate's definition depends on nothing else: a second gate would have the same
+definition as the first. Nor can one node be two children of the same parent. An `and`'s children
+have disjoint scopes, and an `or`'s differ on a vertex. A signature lemma is also derived only once
+for each node. What an abandoned split wrote is forgotten with it, so a later node cannot turn out
+to be one that has been taken back.
+
+The table is emptied when it reaches `split_cache_limit` bytes, after which nodes can be repeated.
+Without a proof, the statement goes to its file as it is written, and this table is what keeps its
+contents in memory.
+
+Sharing makes the statement smaller, and everything in the proof that is per node. It does not make
+the search smaller, or the part of the proof that follows the search.
+
 ### Taking back an abandoned split
 
 Everything an abandoned split has written is sound: what it derived at level 0 is about gates it

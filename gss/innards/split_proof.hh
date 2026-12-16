@@ -3,6 +3,7 @@
 
 #include <gss/innards/proof-fwd.hh>
 
+#include <list>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -36,15 +37,18 @@ namespace gss::innards
         auto finish_tagged(int root, long root_line) -> void;
 
     public:
-        // Either both of the proofs are given, or neither.
+        // Either both of the proofs are given, or neither. The table for finding nodes that
+        // have been written before is emptied when it reaches about sharing_limit bytes.
         SplitProof(const std::shared_ptr<Proof> &, HomomorphismProofs *, int pattern_size, int target_size,
-            const std::string & statement_file);
+            const std::string & statement_file, unsigned long long sharing_limit);
 
         // Removes the statement file, unless finish() wrote it in full.
         ~SplitProof();
 
         SplitProof(const SplitProof &) = delete;
         auto operator=(const SplitProof &) -> SplitProof & = delete;
+
+        auto add_stats(std::list<std::string> &) const -> void;
 
         // Whether there is a proof to log to.
         auto proving() const -> bool;
@@ -53,7 +57,8 @@ namespace gss::innards
         // across. Call once, at level 0, before searching.
         auto begin() -> void;
 
-        // Statement nodes. A conjunction or disjunction of one node is that node. The
+        // Statement nodes. The same arguments can give the same node again, so a node may have
+        // several parents. A conjunction or disjunction of one node is that node. The
         // children of a disjunction are told apart by one pattern vertex: each child puts it
         // at its value, distinct from the others', except that at most one child may have
         // the value -1, meaning that it puts the vertex at none of the others' values. The
