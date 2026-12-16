@@ -208,6 +208,9 @@ namespace
                         done = true;
                         break;
 
+                    case SearchResult::SplitTooLarge:
+                        throw std::logic_error{"a split that was too large was not caught"};
+
                     case SearchResult::Restart:
                         // Stage-1 -> Stage-2 transition (once): the cheap round did not
                         // conclude, so build (and, when proving, derive) the supplemental
@@ -431,6 +434,10 @@ namespace
                         case SearchResult::Aborted:
                             searchers[t]->watches.post_nogood(Nogood<HomomorphismAssignment>{});
                             break;
+
+                        case SearchResult::SplitTooLarge:
+                            // splitting is refused with threads
+                            throw std::logic_error{"a split in threaded search"};
 
                         case SearchResult::Restart:
                             break;
@@ -882,6 +889,8 @@ auto gss::solve_homomorphism_problem(
             throw UnsupportedConfiguration{"Splitting into components needs a sequential search without restarts, use --restarts none and no --staged"};
         if (! params.pattern_less_constraints.empty() || ! params.target_occur_less_constraints.empty())
             throw UnsupportedConfiguration{"Splitting into components cannot be used with less-constraints"};
+        if (params.split_table_limit && params.split_statement)
+            throw UnsupportedConfiguration{"Abandoning splits cannot be used with a counting statement"};
     }
 
     // start by setting up proof logging, if necessary

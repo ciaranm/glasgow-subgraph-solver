@@ -149,6 +149,20 @@ namespace gss
         /// results may hold before they are emptied. Emptying them costs only time.
         unsigned long long split_cache_limit = 1ull << 30;
 
+        /// With split_components, also try splits over its threshold, and abandon one for an
+        /// ordinary search node if the tables it builds, with those of any splits inside it,
+        /// hold more than this many entries between them. Not with split_statement, since what an abandoned
+        /// split has written to a statement or a proof cannot be taken back.
+        std::optional<unsigned long long> split_table_limit;
+
+        /// With split_table_limit, also abandon a split over the threshold rather than take a
+        /// combining step that would look at more than this many pairs of entries.
+        unsigned long long split_pair_limit = 1'000'000'000;
+
+        /// With split_table_limit, do not try another split over the threshold while the work
+        /// that went into abandoned ones is more than this percentage of all the work done.
+        unsigned split_waste_percent = 25;
+
         /// With split_components, write a counting statement (see
         /// dev_docs/counting-statements.md) to this file as the search goes: a compressed
         /// form of the solutions, which count_statement can render.

@@ -329,6 +329,7 @@ TEST_CASE("random instances: splitting into components matches plain counting")
     mt19937 rng{0x5b1e};
 
     unsigned long long splits = 0, nested_splits = 0, clears = 0;
+    unsigned long long tried = 0, tried_and_made = 0, abandoned = 0, abandoned_for_pairs = 0, known_too_large = 0, abandoned_for_work = 0;
     for (auto & family : all_families()) {
         for (int iter = 0; iter < 100; ++iter) {
             int np = 4 + int(rng() % 5); // 4..8
@@ -367,6 +368,44 @@ TEST_CASE("random instances: splitting into components matches plain counting")
                     nested_splits += stat(split, "nested_splits");
                     clears += stat(split, "split_cache_clears");
                 }
+
+                // Likewise when splits over the threshold are tried, and abandoned for
+                // ordinary search when their tables or the pairs to combine are too many. The
+                // limits go from one that nearly everything reaches, at any depth, to ones that
+                // only some do; and with and without stopping when too much has been wasted.
+                params.split_cache_limit = 1ull << 30;
+                for (auto [threshold, tables, pairs, waste, cache_limit] : {
+                         std::tuple{1ull, 0ull, 1ull << 30, 100u, 1ull << 30},
+                         std::tuple{1ull, 1ull, 1ull << 30, 100u, 1ull << 30},
+                         std::tuple{1ull, 5ull, 1ull << 30, 100u, 1ull << 30},
+                         std::tuple{16ull, 20ull, 1ull << 30, 100u, 1ull << 30},
+                         std::tuple{16ull, 20ull, 1ull << 30, 0u, 1ull << 30},
+                         std::tuple{1ull, 100ull, 1ull << 30, 100u, 1ull},
+                         std::tuple{1ull, 1000ull, 4ull, 100u, 1ull << 30},
+                         std::tuple{64ull, 1000ull, 50ull, 100u, 4096ull}}) {
+                    INFO("family " << family.name() << ", iteration " << iter
+                                   << ", injectivity=" << int(injectivity) << ", threshold=" << threshold
+                                   << ", table limit=" << tables << ", pair limit=" << pairs << ", waste=" << waste
+                                   << ", cache limit=" << cache_limit
+                                   << "\n  pattern:" << describe(pattern)
+                                   << "\n  target:" << describe(target)
+                                   << "\n  plain=" << plain.solution_count);
+
+                    params.split_components = threshold;
+                    params.split_table_limit = tables;
+                    params.split_pair_limit = pairs;
+                    params.split_waste_percent = waste;
+                    params.split_cache_limit = cache_limit;
+                    auto split = solve_homomorphism_problem(pattern, target, params);
+                    CHECK(split.solution_count == plain.solution_count);
+                    CHECK(split.complete);
+                    tried += stat(split, "split_tried");
+                    tried_and_made += stat(split, "split_tried_and_made");
+                    abandoned += stat(split, "split_abandoned");
+                    abandoned_for_pairs += stat(split, "split_abandoned_for_pairs");
+                    known_too_large += stat(split, "split_known_too_large");
+                    abandoned_for_work += stat(split, "split_abandoned_for_work");
+                }
             }
         }
     }
@@ -375,4 +414,10 @@ TEST_CASE("random instances: splitting into components matches plain counting")
     CHECK(splits > 1000);
     CHECK(nested_splits > 100);
     CHECK(clears > 100);
+    INFO("tried " << tried << ", made " << tried_and_made << ", abandoned " << abandoned << ", for pairs " << abandoned_for_pairs << ", known " << known_too_large << ", for work " << abandoned_for_work);
+    CHECK(tried_and_made > 1000);
+    CHECK(abandoned > 1000);
+    CHECK(abandoned_for_pairs > 100);
+    CHECK(known_too_large > 100);
+    CHECK(abandoned_for_work > 100);
 }
