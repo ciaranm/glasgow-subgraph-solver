@@ -461,7 +461,7 @@ auto SplitProof::rup(const vector<string> & literals, bool at_level_zero) -> lon
     return result;
 }
 
-auto SplitProof::derive_signatures(const vector<std::tuple<int, int, int>> & lemmas) -> void
+auto SplitProof::derive_footprints(const vector<std::tuple<int, int, int>> & lemmas) -> void
 {
     // Each follows by unit propagation through the gates' definitions: every cube below the
     // node, by every path, puts the vertex at the value, or lies below a node with a lemma
@@ -686,8 +686,8 @@ auto SplitProof::finish(int root) -> void
 
     // Each injectivity row: for each pair of pattern vertices, not both at t, by unit
     // propagation from the root. Within a cube that is immediate. Across the components of
-    // a split, two vertices that could both be at t are recorded at t, and the split never
-    // pairs two signatures that both put a vertex there. Then recover the at most one
+    // a split, if two vertices could both be at t then t is in the clash set, and the split
+    // never pairs two footprints that both put a vertex there. Then recover the at most one
     // from the pairs.
     proof.emit_proof_directive("% the root implies injectivity");
     for (auto & [t, label] : proof.injectivity_labels()) {

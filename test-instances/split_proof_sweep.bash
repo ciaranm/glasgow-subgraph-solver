@@ -10,8 +10,8 @@
 #
 # Patterns have four to seven vertices and are sparse, so that the search often splits
 # them, and targets have five to seven. A third of the instances have loops, and a third
-# are non-injective. The signature-space bound cycles through 1, 4, 64 and a million, so
-# that some splits are refused, some accepted with a few shared images, and some nested.
+# are non-injective. The bound on footprints cycles through 1, 4, 64 and a million, so
+# that some splits are refused, some accepted with a small clash set, and some nested.
 # Then four fixed instances from test-instances/split, described below.
 # The instances come from awk's random numbers, so they may differ between awk
 # implementations; every one of them is checked the same way.
@@ -126,10 +126,10 @@ done
 
 # Fixed instances, from a larger random search, where a split's combining step rejects a
 # pair of entries that are both disjunctions. Unit propagation cannot see from either
-# entry's node alone where it puts the vertices they collide on, so these are the
-# instances whose proofs need the signature lemmas.
+# entry's node alone where it puts the vertices they clash on, so these are the
+# instances whose proofs need the footprint lemmas.
 fixed="$(dirname "$0")/split"
-for name in or_or_collision_1 or_or_collision_2; do
+for name in or_or_clash_1 or_or_clash_2; do
     check "${name}" "${fixed}/${name}_pattern.lad" "${fixed}/${name}_target.lad" 1000000
 done
 
