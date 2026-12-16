@@ -79,13 +79,13 @@ namespace gss::innards
 
     using DuplicateSolutionFilterer = const std::function<auto(const HomomorphismAssignments &)->bool>;
 
-    struct ComponentTally;
+    struct ComponentTable;
     struct SplitCaches;
     struct SplitScreen;
     class SplitProof;
 
     // With a counting statement (see SplitProof), what a search node hands back to its
-    // parent: for each signature of the solutions below it (empty when not inside a split's
+    // parent: for each footprint of the solutions below it (empty when not inside a split's
     // component), the statement node they lie in, over the vertices unassigned at the node,
     // or -1 if there are none of those and the node is a solution.
     using StatementEntries = std::vector<std::pair<std::vector<int>, int>>;
@@ -132,9 +132,9 @@ namespace gss::innards
         auto note_saved_assignment(const HomomorphismAssignments & assignments, std::size_t size) -> void;
         auto weighted_degree(unsigned v) const -> double;
 
-        // While one component of a split is being searched, its solutions go into this tally
+        // While one component of a split is being searched, its solutions go into this table
         // rather than into the solution count (see split_into_components). Null otherwise.
-        ComponentTally * _tally = nullptr;
+        ComponentTable * _table = nullptr;
         unsigned long long _splits = 0, _nested_splits = 0;
 
         // When splitting, search nodes whose last unassigned vertex was counted directly.
@@ -142,7 +142,7 @@ namespace gss::innards
         std::unique_ptr<SplitCaches> _split_caches;
 
         // With split_table_limit: the entries in the tables of every split under way, and the
-        // log of the number of signatures that a split must now have at most to be tried. The
+        // log of the number of footprints that a split must now have at most to be tried. The
         // latter comes down below a search node whose split was abandoned, and goes back up on
         // leaving it.
         unsigned long long _table_entries = 0;
@@ -154,8 +154,8 @@ namespace gss::innards
         unsigned long long _tried_splits = 0, _tried_and_made = 0, _abandoned_splits = 0, _abandoned_for_pairs = 0, _known_too_large = 0,
                            _held_back = 0, _wasted_nodes = 0, _wasted_pairs = 0, _most_table_entries = 0;
 
-        // Add to the tally, and whether the tables are still within their limit.
-        auto add_to_tally(const std::vector<int> & key, const loooong & count) -> void;
+        // Add to the table, and whether the tables are still within their limit.
+        auto add_to_table(const std::vector<int> & key, const loooong & count) -> void;
         auto tables_too_large() const -> bool;
 
         // A rough measure of everything done so far that does not depend on the clock, and
@@ -180,20 +180,20 @@ namespace gss::innards
         auto statement_line(const HomomorphismAssignments & assignments, const std::vector<std::string> & literals) -> long;
 
         // After a child of a search node has returned, with the child's assignments still
-        // made: add its statement nodes to the node's, by signature, and derive that the
+        // made: add its statement nodes to the node's, by footprint, and derive that the
         // child's decision leads to one of them.
         auto add_contributions(const HomomorphismAssignments & assignments, std::size_t assignments_size,
             std::map<std::vector<int>, std::vector<std::pair<int, int>>> & contributions) -> void;
 
         // With a counting statement, once all of a search node's children have returned:
-        // the node's entries, one per signature, each the or of its children's contributions
+        // the node's entries, one per footprint, each the or of its children's contributions
         // told apart by the branching vertex, and the line deriving that the decisions lead to
         // one of them.
         auto finish_statement_node(const HomomorphismAssignments & assignments, unsigned branch_v,
             const std::map<std::vector<int>, std::vector<std::pair<int, int>>> & contributions) -> void;
 
-        // With a tally, the signature of the current assignments.
-        auto tally_key(const HomomorphismAssignments & assignments) const -> std::vector<int>;
+        // With a table, the footprint of the current assignments.
+        auto footprint(const HomomorphismAssignments & assignments) const -> std::vector<int>;
 
         // When splitting, a search node with only one vertex left unassigned: every value in
         // its domain is a solution, so count them without a search node for each.
@@ -202,7 +202,7 @@ namespace gss::innards
 
         // When splitting, whether the unassigned vertices fall into two or more components
         // and the split is not too large to make (see split_into_components). If so, the log
-        // of its number of possible signatures.
+        // of its number of possible footprints.
         auto worth_splitting(const Domains & domains) -> std::optional<double>;
         std::unique_ptr<SplitScreen> _split_screen;
 
