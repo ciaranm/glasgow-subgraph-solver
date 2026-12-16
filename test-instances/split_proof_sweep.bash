@@ -10,8 +10,8 @@
 #
 # Patterns have four to seven vertices and are sparse, so that the search often splits
 # them, and targets have five to seven. A third of the instances have loops, and a third
-# are non-injective. The signature-space bound cycles through 1, 4, 64 and a million, so
-# that some splits are refused, some accepted with a few shared images, and some nested.
+# are non-injective. The bound on footprints cycles through 1, 4, 64 and a million, so
+# that some splits are refused, some accepted with a small clash set, and some nested.
 # Each instance is then done again with --split-table-limit, with limits so small that splits are
 # often abandoned, and what they wrote to the statement and the proof has to be taken back.
 # Then seven fixed instances from test-instances/split, described below.
@@ -140,10 +140,10 @@ limits=()
 
 # Fixed instances, from a larger random search, where a split's combining step rejects a
 # pair of entries that are both disjunctions. Unit propagation cannot see from either
-# entry's node alone where it puts the vertices they collide on, so these are the
-# instances whose proofs need the signature lemmas.
+# entry's node alone where it puts the vertices they clash on, so these are the
+# instances whose proofs need the footprint lemmas.
 fixed="$(dirname "$0")/split"
-for name in or_or_collision_1 or_or_collision_2; do
+for name in or_or_clash_1 or_or_clash_2; do
     check "${name}" "${fixed}/${name}_pattern.lad" "${fixed}/${name}_target.lad" 1000000
 done
 
@@ -159,13 +159,13 @@ check worked_example "${fixed}/worked_example_pattern.csv" "${fixed}/worked_exam
 # the first, a later split would use a result cached inside the abandoned one, whose nodes
 # have gone. In the second, the abandoned split is at the root, where the search starts out at
 # proof level 0, so its lines would not be wiped with the rest. In the third, a node written after
-# the abandoned split has the number of one inside it, and needs its own signature lemma.
+# the abandoned split has the number of one inside it, and needs its own footprint lemma.
 limits=(--split-table-limit 4 --split-pair-limit 3 --split-waste-percent 100)
 check abandoned_cached_result "${fixed}/abandoned_cached_result_pattern.lad" "${fixed}/abandoned_cached_result_target.lad" 16
 limits=(--split-table-limit 2 --split-pair-limit 30 --split-waste-percent 100 --split-cache-limit 1)
 check abandoned_at_root "${fixed}/abandoned_at_root_pattern.lad" "${fixed}/abandoned_at_root_target.lad" 4
 limits=(--split-table-limit 50 --split-pair-limit 30 --split-waste-percent 100)
-check abandoned_signature "${fixed}/abandoned_signature_pattern.lad" "${fixed}/abandoned_signature_target.lad" 1
+check abandoned_footprint "${fixed}/abandoned_footprint_pattern.lad" "${fixed}/abandoned_footprint_target.lad" 1
 
 echo "${checked} instances checked, ${splits} of them split, ${nested} with nested splits, ${abandoned} with abandoned splits, ${shared} with shared nodes, ${fails} failed"
 [ "${fails}" -eq 0 ] && [ "${abandoned}" -ge 30 ] && [ "${shared}" -ge 30 ]

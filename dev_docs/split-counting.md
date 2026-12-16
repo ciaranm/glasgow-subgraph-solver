@@ -39,11 +39,12 @@ A B C D and U V W X Y Z. Only injectivity ties them together.
 
 Multiplying 6 by 8 would give 48, but some of those combinations use a target vertex twice.
 
-**Signatures.** The triangle's component can only reach 2, 3, 5–10, and the pentagon's only
-2, 3 and 8–17, so only 2, 3, 8, 9 and 10 can ever clash. Each solution is tallied by the ones
-of those it uses. The four triangle solutions with D at 2 all have signature {2}, because 5,
-6 and 7 are out of the pentagon's reach, so they are one entry with a count of 4. Combining
-is a sum of products over the pairs that do not clash:
+**The clash set and footprints.** The triangle's component can only reach 2, 3, 5–10, and the
+pentagon's only 2, 3 and 8–17, so only 2, 3, 8, 9 and 10 can ever clash: these are the *clash
+set*. The ones of those that a solution uses are its *footprint*, and each component gets a
+table of how many solutions have each footprint. The four triangle solutions with D at 2 all
+have footprint {2}, because 5, 6 and 7 are out of the pentagon's reach, so they are one entry
+with a count of 4. Combining is a sum of products over the pairs that do not clash:
 
 | Triangle | Count | Pentagon | Count | Clash | Product |
 |---|---:|---|---:|---|---:|
@@ -55,7 +56,9 @@ is a sum of products over the pairs that do not clash:
 | {3, 8, 9, 10} | 2 | {3} | 2 | 3 | 0 |
 | | | | | | 28 |
 
-Nothing is subtracted, and every number is a sum of products of counts of solutions.
+Nothing is subtracted, and every number is a sum of products of counts of solutions. (The
+solver's own tables also tell apart which vertex is at which member of the clash set, so they
+can have more entries than this: see [What it does](#what-it-does).)
 
 **The statement.** The solver splits a little later than this: at this node it branches on
 C first, which fixes D and U by propagation, and then splits. Its counting statement, as
@@ -106,25 +109,30 @@ constraints between components.
 Without induced mappings or less-constraints, those constraints are only injectivity: a
 pair of vertices in different components may not share an image. Under non-injectivity
 there are none at all, and the components' counts just multiply. Call a pair that could
-share an image, because its domains intersect, a *collision pair*.
+share an image, because its domains intersect, a *clashing pair*. The *clash set* is the
+target vertices that could be shared like this: those in the domains of vertices from at least
+two components, together with the clash set of any enclosing split. It depends on the domains,
+not on the solutions.
 
 A split counts each component on its own, and combines the counts:
 
-- **Signatures.** Each component is searched on its own, by the same searcher, from the
-  node's domains. Rather than counting its solutions, the search tallies them by their
-  *signature*: the images of the component's vertices that are in collision pairs. An image
-  is recorded only if a partner could also take it, and otherwise as −1, which collides
-  with nothing.
-- **Combining.** The tallies are combined one component at a time: a sum of products over
-  pairs of signatures that do not collide. The key keeps only the images that a later
-  component could still collide with.
+- **Footprints.** Each component is searched on its own, by the same searcher, from the
+  node's domains. Rather than one count of its solutions, the search builds the component's
+  *table*, which is how many solutions it has with each *footprint*: the members of the
+  clash set that the solution uses. The solver holds a footprint as an image for each of the
+  component's vertices that could take a member of the clash set, with −1, which clashes
+  with nothing, for an image outside it. So it also tells apart solutions that use the same
+  members of the clash set at different vertices.
+- **Combining.** The tables are combined one component at a time: a sum of products over
+  pairs of footprints that do not clash. The combined footprint keeps only the images that a
+  later component could still clash with.
 - **Order.** Components are searched smallest first, by the product of their domain sizes,
   and a component with no solutions ends the split at once. So a split whose answer is zero
   costs at most a search of the components up to the empty one, which the plain search
   would also have had to refute.
 - **Nesting.** A node inside a component's search can split again, and then its result goes
-  into the enclosing component's tally rather than the count. So the tally also records the
-  images the enclosing split needs, which are part of the signature at every level.
+  into the enclosing component's table rather than the count. So the clash set includes the
+  enclosing split's, whose members are part of the footprint at every level.
 
 There is no inclusion–exclusion and no subtraction, so every number in the computation is a
 sum of products of counts of solutions. Nor are there any new models or solver calls. A
@@ -135,15 +143,17 @@ of the whole satisfies them.
 
 ## When it splits
 
-A node with at least two components is split if the signatures have at most S possible
-values: the product, over the recorded vertices, of one more than the number of images
-recorded for each. Every table the split builds is keyed by some of those images, so S
-bounds each tally, each intermediate table, and the pairs each combining step looks at.
+A node with at least two components is split if there are at most S possible footprints: the
+product, over the unassigned vertices, of one more than the number of members of the clash set
+in the vertex's domain. (In a nested split, members that come from the enclosing split are
+counted as they were there, even if they have gone from the vertex's domain since.) Every
+table the split builds is keyed by a footprint over some of those vertices, so S bounds each
+component's table, each intermediate table, and the pairs each combining step looks at.
 
 With `--split-table-limit` a split over S is tried anyway: see
 [Trying splits over the threshold](#trying-splits-over-the-threshold).
 
-The number of collision pairs is the wrong thing to bound. A bound on it allows four nearly
+The number of clashing pairs is the wrong thing to bound. A bound on it allows four nearly
 isolated vertices sharing about 4,400 target vertices, whose second combining step looks at
 10¹¹ pairs, and on the benchmarks below it ran out of memory on 179 instances and overran
 the timeout on 43 more.
@@ -151,14 +161,14 @@ the timeout on 43 more.
 Most nodes are not split, but every node has to ask, and on an instance whose unassigned
 vertices stay in two components throughout, every node is refused for the same reason. So
 the question is answered apart from the split itself, by `worth_splitting`, which finds the
-components and counts the colliding vertices and the signatures in one pass over the
+components and counts the clashing vertices and the footprints in one pass over the
 unassigned vertices. It works on bare words at the graphs' real widths, since a `SVOBitset`
 works on all of its inline words whatever its size, in a workspace kept from one node to
 the next, so that a node it refuses allocates nothing. It finds the images a partner of v
 could take without looking at pairs: they are v's domain intersected with the images some
 other component could take, which are those outside v's own component's union that some
 component could take, together with those inside it that two components could take. Only a
-split it lets through builds its components again and lists its collision pairs.
+split it lets through builds its components again and lists its clashing pairs.
 
 On the 311 instances of the sweep in [Results](#results) that never split, search the same
 number of nodes either way, and take at least 1 s plainly, splitting costs 1.03× (p90 1.07×,
@@ -166,7 +176,7 @@ at worst 1.18×).
 
 ## Trying splits over the threshold
 
-The product over the recorded vertices can be a very loose bound: it ignores the edges and the
+The number of possible footprints can be a very loose bound: it ignores the edges and the
 injectivity inside a component, and counts vertices that end up in free sets. With
 `HomomorphismParams::split_table_limit` (the hidden `--split-table-limit`), a split over S is an
 *attempt*. It goes ahead, and if it gets too large it is abandoned, and the node branches as if
@@ -190,7 +200,7 @@ attempts from costing too much:
   start it off, the work so far counts as 10^7 more than it is, or about 10^4 nodes. Work in
   an abandoned attempt is wasted, and so is counting the solutions of some components of a split
   when another turns out to have none.
-- Below a node whose split was abandoned, the number of signatures has to come at least half way
+- Below a node whose split was abandoned, the number of footprints has to come at least half way
   down to S, on a log scale, before another attempt.
 - The splits that were too large are remembered, under their cache keys.
 
@@ -209,9 +219,9 @@ they fit in memory, take longer than splitting further down.
 A search node with only one unassigned vertex left, in the whole search or in a component's,
 does not branch. Every constraint between that vertex and an assigned one is already
 propagated into its domain, and everything splitting refuses is what would not be, so each
-value is a solution. The node counts them from the domain: with a tally, the recorded images
-one by one and the rest together under −1. With a counting statement, it writes the nodes
-and lines that branching would have, one cube per value, without the propagation. The
+value is a solution. The node counts them from the domain: with a table, the members of the
+clash set one by one and the rest together under −1. With a counting statement, it writes the
+nodes and lines that branching would have, one cube per value, without the propagation. The
 searcher reports how often this happens as `last_vertices`. It applies only when splitting,
 so plain counting's node counts are unchanged.
 
@@ -231,18 +241,18 @@ instructions on the ten instances that looked worst when timed 80 at a time, who
 agree to within noise when rerun alone. A temporary check, that each value it counts
 survives propagation as branching would find it, never failed, over a billion values on
 these instances with a 10 s timeout, or on the randomised tests. Mutations of the shortcut
-(ignoring the tally, recording no images, leaving out the −1 remainder, firing with two
-vertices left) are all caught by the randomised tests, and giving the proof's entries the
-wrong signatures by `split_proof_sweep`.
+(ignoring the table, treating the clash set as empty, leaving out the −1 remainder, firing
+with two vertices left) are all caught by the randomised tests, and giving the proof's entries
+the wrong footprints by `split_proof_sweep`.
 
 ## Caching
 
-The result of a split depends only on the domains of its unassigned vertices and on which of
-their images the enclosing tally records. So it is cached on exactly that, and so is each
-component's tally. This turned out to matter more than anything else. On si4_r001_m200.09,
-10,373 splits had only 28 distinct subproblems, and 53,002 component searches had only 51.
-In a sparse pattern, what is left far from the assigned vertices sees the same domains
-whichever way the search got there. This is the component caching of #SAT solvers.
+The result of a split depends only on the domains of its unassigned vertices and on which
+members of the clash set the enclosing table keeps for each. So it is cached on exactly that,
+and so is each component's table. This turned out to matter more than anything else. On
+si4_r001_m200.09, 10,373 splits had only 28 distinct subproblems, and 53,002 component searches
+had only 51. In a sparse pattern, what is left far from the assigned vertices sees the same
+domains whichever way the search got there. This is the component caching of #SAT solvers.
 
 The caches are emptied when they reach about `HomomorphismParams::split_cache_limit` bytes
 (1 GiB by default, the hidden `--split-cache-limit`), which can only cost time. Without
@@ -264,15 +274,15 @@ nine values make 15,120 entries, one for each way of placing them, and on si2_b0
 that was every pair the combining looked at.
 
 So a split first collects its **free sets**: the vertices that are components on their own,
-whose images the enclosing tally does not need, with the same domain. It keeps some free
+whose images the enclosing table does not need, with the same domain. It keeps some free
 sets, largest first, whose domains are pairwise disjoint, and does not search those
 vertices. Free sets whose domains overlap a kept one's are searched as ordinary components.
-It searches and combines the rest as before, keeping the images that could collide with a
+It searches and combines the rest as before, keeping the images that could clash with a
 free set's vertices, until the last combining step. There, for each compatible pair, each
 kept free set's k vertices take distinct values from its domain less the pair's images. That
 is d (d − 1) ⋯ (d − k + 1) ways, for d values left, and none if d < k. The new table is then
-keyed only by what the enclosing tally needs. Not under non-injective mappings, where nothing
-collides anyway.
+keyed only by what the enclosing table needs. Not under non-injective mappings, where nothing
+clashes anyway.
 
 A vertex alone in its component has exactly its domain as solutions. Every constraint
 between it and the assigned vertices has already been propagated into its domain, and there
@@ -322,10 +332,10 @@ giving its vertices distinct values from a larger set as `{u v} distinct in {3 4
 None of this needs a proof, and none of it is part of what checks a count: it reads a
 statement that has already been checked for well-formedness. The statement is written the
 same, byte for byte, with or without `--prove`. Given the search's order, it is also the same
-on every platform: the tallies are hash tables, so wherever nodes or proof lines are written
-while going over one, it is gone over in order of key. The default value ordering is random,
-though, and standard libraries turn the same random numbers into different choices, so for
-the same statement everywhere, fix it, as with `--value-ordering none`.
+on every platform: the footprint tables are hash tables, so wherever nodes or proof lines are
+written while going over one, it is gone over in order of footprint. The default value
+ordering is random, though, and standard libraries turn the same random numbers into different
+choices, so for the same statement everywhere, fix it, as with `--value-ordering none`.
 
 For example, si2_b09m_m400.08 has 6,451,200 solutions. Its statement is 4 KB (137 KB before
 [sharing nodes](#sharing-nodes)), and the whole of it renders as:
@@ -357,7 +367,7 @@ It is refused, rather than silently disabled, in these cases:
 - with induced mappings, less-constraints, threads, restarts, staging or an enumerate
   callback;
 - with local injectivity, because there are no proofs for it. Splitting would work: two
-  vertices in different components could collide only if they have a common in-neighbour.
+  vertices in different components could clash only if they have a common in-neighbour.
   Everything splitting does, though, is meant to be provable;
 - when not counting;
 - with proof logging, unless there is a counting statement to prove.
@@ -369,24 +379,24 @@ instances. It also checks it against plain counting on 1,600 sparser instances:
 
 - with up to 8 pattern vertices;
 - in all sixteen families, both injective and non-injective;
-- with S from 1 (split only where nothing is recorded) to unlimited;
+- with S from 1 (split only where the clash set is empty) to unlimited;
 - with caches that are emptied at every insertion.
 
 Sixteen hand-made mutations of the splitting code are all caught by the second of these
 checks. Each gives a wrong count, except one, which crashes. The mutations are:
 
-- ignoring collisions in the combining, or the −1 exception to them;
-- recording every image as −1, or leaving out the images a partner could share;
-- recording only one end of each collision pair;
-- dropping an image before the last component that could collide with it, or ignoring the
-  enclosing tally's need for it;
-- leaving the assigned vertices or the enclosing relevance out of a nested result;
+- ignoring clashes in the combining, or the −1 exception to them;
+- making every image −1, or leaving out of the clash set the images a partner could share;
+- keeping only one end of each clashing pair in the footprints;
+- dropping an image before the last component that could clash with it, or ignoring the
+  enclosing table's need for it;
+- leaving the assigned vertices or the enclosing clash set out of a nested result;
 - following only out-edges when finding components;
 - ordering by component number rather than by search position;
 - swapping where a combined key comes from;
-- leaving the domains or the relevance out of either cache key.
+- leaving the domains or the clash set out of either cache key.
 
-The weakest of these is leaving the enclosing relevance out of the split cache's key, which
+The weakest of these is leaving the enclosing clash set out of the split cache's key, which
 only two of the test's checks catch.
 
 ## Proofs
@@ -411,8 +421,8 @@ The statement mirrors the search.
 
 - **Search nodes.** A search node's node is the `or`, over its children, of the `and` of a
   cube for what the child's decision assigned (the decision and its propagation) with the
-  child's node. A solution is just its cube. With a tally, a node has one such `or` per
-  signature.
+  child's node. A solution is just its cube. With a table, a node has one such `or` per
+  footprint.
 - **Components under assumptions.** A split's component searches are proved under an
   assumption of their own: a fresh literal `sa<k>`, defined to mean that none of the values
   outside the component's domains are taken, in place of the decisions above the split.
@@ -423,37 +433,37 @@ The statement mirrors the search.
 - **Combining.** Combining two tables makes, for each new entry, the `or` of the `and`s of
   its pairs. The proof then derives, for each left entry, that under the split's assumption
   it goes into one of its new entries: each compatible right entry by the pair's definition,
-  and each colliding one by injectivity.
+  and each clashing one by injectivity.
 
-  That last step needs to know where both entries put the vertices they collide on. When
+  That last step needs to know where both entries put the vertices they clash on. When
   either entry is a cube or an `and` of cubes, unit propagation sees it. When both are
-  `or`s, it cannot, so each entry's node gets a *signature lemma* `~g ∨ y_v_t` for each
-  recorded image, derived when the entry is made. Only the two fixed instances in
+  `or`s, it cannot, so each entry's node gets a *footprint lemma* `~g ∨ y_v_t` for each
+  image in its footprint, derived when the entry is made. Only the two fixed instances in
   `test-instances/split` need these. They were found by searching 2,000 random instances for
-  a collision between two `or`s.
+  a clash between two `or`s.
 - **Free sets.** In the last combining step, each pair's node is the `and` of the two
   entries' nodes and a `distinct` node per kept free set, for its vertices and the values
   the pair leaves them. Its gate is the
   `and` of sub-gates of the proof's own: each vertex is at one of the values, and at most
   one of the vertices is at each value. The second kind are facts, from injectivity by one
   cutting planes step each. The first follow, for each pair, by unit propagation from the
-  split's assumption, the entries' signature lemmas and injectivity, and then that the pair
+  split's assumption, the entries' footprint lemmas and injectivity, and then that the pair
   leads to its new entry. A pair whose free set has fewer values than vertices is refuted by
   pigeonhole, as one cutting planes step adding up each vertex's "at one of the values" and
   each value's at-most-one. With these, each left entry goes into its new entries by unit
   propagation, as before.
-- **Regrouping.** A split's result, regrouped by the enclosing tally's signature, goes back
+- **Regrouping.** A split's result, regrouped by footprint over the enclosing table, goes back
   to the search node as that node's entries.
 
 Every `or` the search writes has its children told apart by one pattern vertex, which the
 proof relies on (`SplitProof::disjunction`):
 
 - A search node's `or` uses the branching vertex, which each child puts at its own value.
-- Combining and regrouping `or`s are built as tries over the signatures, splitting at the
+- Combining and regrouping `or`s are built as tries over the footprints, splitting at the
   first position where they differ.
 
-  A −1 there means "at none of the recorded values that another child has", and at most one
-  child of a trie node has it.
+  A −1 there means "at none of the members of the clash set that another child has", and at
+  most one child of a trie node has it.
 
 ### Sharing nodes
 
@@ -467,7 +477,7 @@ so the ones from the first time are as good as any.
 
 This is sound because a gate's definition depends on nothing else: a second gate would have the same
 definition as the first. Nor can one node be two children of the same parent. An `and`'s children
-have disjoint scopes, and an `or`'s differ on a vertex. A signature lemma is also derived only once
+have disjoint scopes, and an `or`'s differ on a vertex. A footprint lemma is also derived only once
 for each node. What an abandoned split wrote is forgotten with it, so a later node cannot turn out
 to be one that has been taken back.
 
@@ -560,7 +570,7 @@ zero solutions. The statement file is then removed, and so it is on a timeout.
 statement's count and the proof on 150 small random instances, half of which split, and on
 the two fixed ones.
 
-Mutations that leave out a child's cube or the signature lemmas are caught. So is an `or`
+Mutations that leave out a child's cube or the footprint lemmas are caught. So is an `or`
 given an extra child that overlaps another, while the search stays valid, so that the count
 goes up. For 36 such mutants, VeriPB rejects every proof:
 
@@ -595,8 +605,8 @@ which takes 25 s to solve and two hours to check.
 
 Each component is searched once per distinct subproblem, so the components' counts add
 rather than multiply. The combining is bounded by S per split, so for a fixed S it is
-polynomial. It is not FPT in the number of collision pairs, as Ryan's inclusion–exclusion
-recursion is, but that recursion could be applied to the signatures instead.
+polynomial. It is not FPT in the number of clashing pairs, as Ryan's inclusion–exclusion
+recursion is, but that recursion could be applied to the footprints instead.
 
 ## Results
 

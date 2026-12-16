@@ -97,7 +97,7 @@ namespace gss::innards
 
         // For each (node, pattern vertex, target vertex), derive that the node's gate puts
         // the vertex there, which must hold of every cube below the node.
-        auto derive_signatures(const std::vector<std::tuple<int, int, int>> & lemmas) -> void;
+        auto derive_footprints(const std::vector<std::tuple<int, int, int>> & lemmas) -> void;
 
         // Delete these derived lines.
         auto forget(const std::vector<long> & lines) -> void;
