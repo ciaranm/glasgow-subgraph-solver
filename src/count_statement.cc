@@ -80,6 +80,9 @@ auto main(int argc, char * argv[]) -> int
         }
         if (options_vars.count("target")) {
             auto target = read_file_format(options_vars["format"].as<string>(), options_vars["target"].as<string>());
+            for (auto & n : statement.domain_sizes)
+                if (target.size() != n)
+                    throw CountingStatementError{"the target does not have one vertex per value"};
             vector<string> target_names;
             for (int t = 0; t < target.size(); ++t)
                 target_names.push_back(target.vertex_name(t));
