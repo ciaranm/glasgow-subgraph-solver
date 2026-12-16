@@ -74,8 +74,9 @@ auto main(int argc, char * argv[]) -> int
             ("restart-minimum", "Specify a minimum number of backtracks before a timed restart can trigger", cxxopts::value<int>()) //
             ("luby-constant", "Specify the starting constant / multiplier for Luby restarts", cxxopts::value<int>()) //
             ("value-ordering", "Specify value-ordering heuristic (biased / degree / antidegree / random / none)", cxxopts::value<string>()) //
-            ("variable-ordering", "Specify variable-ordering heuristic (dom / domwdeg)", cxxopts::value<string>()) //
-            ("value-saving", "Try first the value from the largest consistent partial assignment seen so far") //
+            ("variable-ordering", "Specify variable-ordering heuristic (domwdeg (default) / dom)", cxxopts::value<string>()) //
+            ("value-saving", "Try first the value from the largest consistent partial assignment seen so far (default, except when counting)") //
+            ("no-value-saving", "Do not use value saving") //
             ("staged", "Staged preprocessing: cheap filtering first, build supplemental graphs only if a first bounded search round does not solve it (sequential only)");
 
         options.add_options("Advanced input processing options") //
@@ -206,6 +207,10 @@ auto main(int argc, char * argv[]) -> int
                 params.restarts_schedule = make_unique<LubyRestartsSchedule>(LubyRestartsSchedule::default_multiplier);
         }
 
+        // dom/wdeg is the default variable ordering in every mode. Value saving is on by default
+        // for decision problems, and off when counting: counting uses no restarts by default, so
+        // it only reorders values within a search that visits them all anyway.
+        params.variable_ordering_heuristic = VariableOrdering::DomWdeg;
         if (options_vars.count("variable-ordering")) {
             string variable_ordering_heuristic = options_vars["variable-ordering"].as<string>();
             if (variable_ordering_heuristic == "dom")
@@ -218,7 +223,11 @@ auto main(int argc, char * argv[]) -> int
             }
         }
 
-        params.value_saving = options_vars.count("value-saving");
+        if (options_vars.count("value-saving") && options_vars.count("no-value-saving")) {
+            cerr << "Cannot specify both --value-saving and --no-value-saving" << endl;
+            return EXIT_FAILURE;
+        }
+        params.value_saving = options_vars.count("value-saving") || (! options_vars.count("no-value-saving") && ! params.count_solutions);
 
         if (options_vars.count("value-ordering")) {
             string value_ordering_heuristic = options_vars["value-ordering"].as<string>();
