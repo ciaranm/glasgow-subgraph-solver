@@ -189,10 +189,7 @@ namespace
                         distinct = false;
                     values.insert(row.begin(), row.end());
                 }
-                loooong ways{1};
-                for (unsigned long i = 0; i < block.size(); ++i)
-                    ways *= loooong{(unsigned long)(values.size() - i)};
-                if (distinct && ways == loooong{(unsigned long)rows.size()}) {
+                if (distinct && distinct_count(block.size(), values.size()) == loooong{(unsigned long)rows.size()}) {
                     vector<int> sorted_values(values.begin(), values.end());
                     return "{" + list(variables, names.variable) + (values.size() == block.size() ? "} = {" : "} distinct in {") + list(sorted_values, names.value) + "}";
                 }

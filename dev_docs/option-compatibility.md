@@ -36,11 +36,12 @@ apart matters:
 | proof logging on a labelled pattern | …on labelled graphs |
 | more than 8 graph pairs (`--n-exact-path-graphs` too large, with `--distance3` and `--k4`) | Supplemental graphs won't fit in the chosen bitset size |
 | a cycle in the `--pattern-less-than` constraints | Pattern less than constraints form a loop |
+| `--split-components 0` | Splitting into components needs a limit of at least 1 |
 | `--split-components` without counting | Splitting into components needs `--count-solutions` |
 | `--split-components` with `--print-all-solutions` or `--solution-limit` | …cannot print them or stop at a limit |
 | `--split-components` with proof logging, without `--split-statement` | Proof logging with splitting into components needs a counting statement |
 | `--split-components` with `--locally-injective` | Splitting into components cannot be used with local injectivity |
-| `--split-statement` without `--split-components` | `--split-statement needs --split-components` |
+| `--split-statement` without `--split-components` | `--split-statement needs --split-components`, or from the library, A counting statement needs splitting into components |
 | `--split-components` with `--induced` | …cannot be used with induced mappings |
 | `--split-components` with threads, restarts or `--staged` | …needs a sequential search without restarts |
 | `--split-components` with less-constraints | …cannot be used with less-constraints |

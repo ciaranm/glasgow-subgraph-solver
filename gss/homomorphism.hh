@@ -137,25 +137,25 @@ namespace gss
         std::optional<ProofOptions> proof_options;
 
         /// When counting, split the search wherever the unassigned pattern vertices fall
-        /// into two or more components with at most this many possible footprints: count
-        /// each component on its own, and combine the counts. A footprint is which members of
-        /// the clash set, the target vertices that two components could both use, a
-        /// component's solution uses. This bounds the size of every table the combining
-        /// builds. Counting only, and not with induced mappings, threads, restarts,
-        /// less-constraints or an enumerate callback, and with proof logging only through
-        /// split_statement; see dev_docs/split-counting.md.
+        /// into two or more components with at most this many possible footprints, which
+        /// must be at least 1: count each component on its own, and combine the counts. A
+        /// footprint is which members of the clash set, the target vertices that two
+        /// components could both use, a component's solution uses. This bounds the size of
+        /// every table the combining builds. Counting only, and not with induced mappings,
+        /// threads, restarts, less-constraints or an enumerate callback, and with proof
+        /// logging only through split_statement; see dev_docs/split-counting.md.
         std::optional<unsigned long long> split_components;
 
         /// With split_components, roughly how many bytes the caches of split and component
         /// results may hold before they are emptied. Emptying them costs only time.
         unsigned long long split_cache_limit = 1ull << 30;
 
-        /// With split_components, write a counting statement (see
+        /// With split_components, which it needs, write a counting statement (see
         /// dev_docs/counting-statements.md) to this file as the search goes: a compressed
         /// form of the solutions, which count_statement can render.
         /// With proof_options too, prove that the instance is equienumerable with it,
         /// instead of logging each solution. No file is left if there are no solutions, or
-        /// if the search does not finish.
+        /// if the search does not finish, even if there was one there before.
         std::optional<std::string> split_statement;
     };
 

@@ -195,12 +195,14 @@ namespace
                             for (auto & a : assignments.values)
                                 fixed.emplace_back(a.assignment.pattern_vertex, a.assignment.target_vertex);
                             auto below = searcher.statement_entries().front().second;
-                            if (fixed.empty())
+                            // (with nothing below, what was fixed is the whole solution,
+                            // which is the empty one if the pattern has no vertices)
+                            if (-1 == below)
+                                statement_root = split_proof->cube(fixed);
+                            else if (fixed.empty())
                                 statement_root = below;
-                            else {
-                                auto cube = split_proof->cube(fixed);
-                                statement_root = -1 == below ? cube : split_proof->conjunction({cube, below});
-                            }
+                            else
+                                statement_root = split_proof->conjunction({split_proof->cube(fixed), below});
                         }
                         break;
 
@@ -520,6 +522,7 @@ namespace
         const HomomorphismParams & params;
         const shared_ptr<Proof> & proof;
         HomomorphismProofs * hom_proofs = nullptr;
+        SplitProof * split_proof = nullptr;
         SolveState state;
         HomomorphismResult result;
     };
@@ -794,17 +797,15 @@ namespace
 
             // With a counting statement, the search writes it and proves the count by it,
             // instead of logging each solution.
-            unique_ptr<SplitProof> split_proof;
-            if (params.split_components && params.split_statement) {
-                split_proof = make_unique<SplitProof>(proof, proof ? ctx.hom_proofs : nullptr, pattern.size(), target.size(), *params.split_statement);
+            auto * const split_proof = ctx.split_proof;
+            if (split_proof)
                 split_proof->begin();
-            }
 
             HomomorphismResult result;
             optional<int> statement_root;
             if (1 == params.n_threads) {
                 SequentialSolver solver(ctx.state, params, proof);
-                solver.split_proof = split_proof.get();
+                solver.split_proof = split_proof;
                 result = solver.solve();
                 statement_root = solver.statement_root;
             }
@@ -867,7 +868,11 @@ auto gss::solve_homomorphism_problem(
     // combinations, so it needs everything that relates two components to be a constraint it
     // knows how to combine: that two images differ, and nothing else. Local injectivity
     // would fit that too, but it is refused because its proofs are not written.
+    if (params.split_statement && ! params.split_components)
+        throw UnsupportedConfiguration{"A counting statement needs splitting into components"};
     if (params.split_components) {
+        if (0 == *params.split_components)
+            throw UnsupportedConfiguration{"Splitting into components needs a limit of at least 1, since every split has at least one possible footprint"};
         if (! params.count_solutions)
             throw UnsupportedConfiguration{"Splitting into components needs --count-solutions"};
         if (params.enumerate_callback)
@@ -909,7 +914,14 @@ auto gss::solve_homomorphism_problem(
     // The solve runs as a pipeline of steps over a shared context, in registration
     // order, stopping at the first step that concludes the problem; the search is the
     // terminal step (see dev_docs/preprocessor-refactor.md).
-    SolveContext ctx{pattern, target, params, proof, hom_proofs.get(), {}, {}};
+    // The counting statement's file is opened before any step can conclude, so that however
+    // this ends, unless the statement is finished, no file is left: neither part of this
+    // one, nor one from an earlier run that could be mistaken for it.
+    unique_ptr<SplitProof> split_proof;
+    if (params.split_statement)
+        split_proof = make_unique<SplitProof>(proof, hom_proofs.get(), pattern.size(), target.size(), *params.split_statement);
+
+    SolveContext ctx{pattern, target, params, proof, hom_proofs.get(), split_proof.get(), {}, {}};
 
     vector<unique_ptr<SolveStep>> steps;
     steps.push_back(make_unique<EmitProofModelStep>()); // emit the OPB model
