@@ -151,6 +151,9 @@ counted as they were there, even if they have gone from the vertex's domain sinc
 table the split builds is keyed by a footprint over some of those vertices, so S bounds each
 component's table, each intermediate table, and the pairs each combining step looks at.
 
+With `--split-table-limit` a split over S is tried anyway: see
+[Trying splits over the threshold](#trying-splits-over-the-threshold).
+
 The number of clashing pairs is the wrong thing to bound. A bound on it allows four nearly
 isolated vertices sharing about 4,400 target vertices, whose second combining step looks at
 10¹¹ pairs, and on the benchmarks below it ran out of memory on 179 instances and overran
@@ -171,6 +174,46 @@ components again and lists its clashing pairs.
 On the 311 instances of the sweep in [Results](#results) that never split, search the same
 number of nodes either way, and take at least 1 s plainly, splitting costs 1.03× (p90 1.07×,
 at worst 1.18×).
+
+## Trying splits over the threshold
+
+The number of possible footprints can be a very loose bound: it ignores the edges and the
+injectivity inside a component, and counts vertices that end up in free sets. With
+`HomomorphismParams::split_table_limit` (the hidden `--split-table-limit`), a split over S is an
+*attempt*. It goes ahead, and if it gets too large it is abandoned, and the node branches as if
+the split had been refused. S still decides which splits are sure to be made.
+
+Nothing outside a split changes until it hands over its result, so abandoning one is only a
+matter of unwinding to it (`SearchResult::SplitTooLarge`). An attempt is abandoned when:
+
+- its tables, with those of the splits inside it, hold more than `split_table_limit` entries;
+- one combining step looks at more than `split_pair_limit` pairs of entries;
+- it has used up its allowance of work, measured in search nodes and table entries rather than
+  time, so that a search can be repeated. Without this, searching a component on its own, without
+  the other components' images to prune it, can take far longer than the whole search would, with
+  hardly anything in its tables.
+
+A split under S that is inside an attempt is under the attempt's limits too. These keep failed
+attempts from costing too much:
+
+- The allowance is whatever is left of `split_waste_percent` of all the work so far, and an attempt
+  is only made when at least half of that is left, so attempts get longer as the search does. To
+  start it off, the work so far counts as 10^7 more than it is, or about 10^4 nodes. Work in
+  an abandoned attempt is wasted, and so is counting the solutions of some components of a split
+  when another turns out to have none.
+- Below a node whose split was abandoned, the number of footprints has to come at least half way
+  down to S, on a log scale, before another attempt.
+- The splits that were too large are remembered, under their cache keys.
+
+An abandoned attempt also leaves nothing behind that could steer the search. Its dom/wdeg weights
+go, because what they say about a component on its own can be a bad guide to the whole: with
+them kept, one instance took ten times as long. So do the results cached inside it, for the
+reason in [Taking back an abandoned split](#taking-back-an-abandoned-split). An attempt searches
+the component with the branching vertex first, since if a component has no solutions, the
+variable ordering may well know which.
+
+The right limit is small. Splits that are worth making have tiny tables, and large tables, even when
+they fit in memory, take longer than splitting further down.
 
 ## The last vertex
 
@@ -415,6 +458,25 @@ proof relies on (`SplitProof::disjunction`):
 
   A −1 there means "at none of the members of the clash set that another child has", and at
   most one child of a trie node has it.
+
+### Taking back an abandoned split
+
+Everything an abandoned split has written is sound: what it derived at level 0 is about gates it
+defined, or under an assumption it defined. But the gates would stay in the core, where every later
+propagation goes through them, and the nodes would be in the tagged formula. So both are taken
+back, in the one pass (`SplitProof::start_tentative`, `keep_tentative` and `take_back_tentative`):
+
+- The search's own levels are wiped, from the split's node down.
+- While any split that could be abandoned is under way, each line at level 0, gate, sub-gate and
+  node also goes on a log with how to remove it. Going back along the log removes lemmas before the
+  gates they mention, and gates before their children's. A gate goes as in the proof's ending, by
+  deleting each half of its definition with a witness. This is checked, and is possible here because
+  no gate is in the preserved set until the ending. Its name is then used again.
+- The statement's text is held back from its file meanwhile, and its end is cut off.
+
+Attempts nest, and each is a position in the log. The results cached inside an abandoned split are
+made of its nodes, so they are evicted, whether or not there is a statement, so that asking for
+one does not change the search.
 
 ### The proof's ending
 

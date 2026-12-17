@@ -12,7 +12,9 @@
 # them, and targets have five to seven. A third of the instances have loops, and a third
 # are non-injective. The bound on footprints cycles through 1, 4, 64 and a million, so
 # that some splits are refused, some accepted with a small clash set, and some nested.
-# Then four fixed instances from test-instances/split, described below.
+# Each instance is then done again with --split-table-limit, with limits so small that splits are
+# often abandoned, and what they wrote to the statement and the proof has to be taken back.
+# Then six fixed instances from test-instances/split, described below.
 # The instances come from awk's random numbers, so they may differ between awk
 # implementations; every one of them is checked the same way.
 #
@@ -65,8 +67,11 @@ fails=0
 checked=0
 splits=0
 nested=0
+abandoned=0
 
 # check <tag> <pattern> <target> <bound> [extra options...]
+# with the options for when to abandon a split in the array limits
+limits=()
 check() {
     local tag="$1" pat="$2" tgt="$3" bound="$4"
     shift 4
@@ -78,7 +83,7 @@ check() {
     local want got out counted verified format=lad
     [[ "${pat}" == *.csv ]] && format=csv
     want=$("${solver}" --format "${format}" --count-solutions "$@" "${pat}" "${tgt}" | grep '^solution_count')
-    out=$("${solver}" --format "${format}" --count-solutions --no-clique-detection "$@" --split-components "${bound}" --split-statement "${stmt}" \
+    out=$("${solver}" --format "${format}" --count-solutions --no-clique-detection "$@" --split-components "${bound}" ${limits[@]+"${limits[@]}"} --split-statement "${stmt}" \
         --prove "${proof}" "${pat}" "${tgt}" 2>&1)
     got=$(echo "${out}" | grep '^solution_count')
     if [ -z "${want}" ] || [ "${want}" != "${got}" ]; then
@@ -88,6 +93,7 @@ check() {
     fi
     echo "${out}" | grep -q '^splits = [1-9]' && splits=$((splits + 1))
     echo "${out}" | grep -q '^nested_splits = [1-9]' && nested=$((nested + 1))
+    echo "${out}" | grep -q '^split_abandoned = [1-9]' && abandoned=$((abandoned + 1))
 
     if [ -s "${stmt}" ]; then
         counted=$("${count_statement}" "${stmt}" --opb "${proof}.tagged.opb" | grep '^count' | sed 's/count/solution_count/')
@@ -111,18 +117,24 @@ check() {
 }
 
 bounds=(1 4 64 1000000)
+table_limits=(0 1 3 8 30)
+pair_limits=(10 1000000)
+wastes=(0 100 100000)
 for seed in $(seq 1 150); do
     tag="sps_${seed}"
     pat="${workdir}/${tag}_pattern.lad"
     tgt="${workdir}/${tag}_target.lad"
     awk -v seed="${seed}" -v which=pattern "${generate}" > "${pat}"
     awk -v seed="${seed}" -v which=target "${generate}" > "${tgt}"
-    if [ $((seed % 3)) -eq 1 ]; then
-        check "${tag}" "${pat}" "${tgt}" "${bounds[$((seed % 4))]}" --noninjective
-    else
-        check "${tag}" "${pat}" "${tgt}" "${bounds[$((seed % 4))]}"
-    fi
+    injectivity=()
+    [ $((seed % 3)) -eq 1 ] && injectivity=(--noninjective)
+    limits=()
+    check "${tag}" "${pat}" "${tgt}" "${bounds[$((seed % 4))]}" ${injectivity[@]+"${injectivity[@]}"}
+    limits=(--split-table-limit "${table_limits[$((seed % 5))]}" --split-pair-limit "${pair_limits[$((seed % 7 % 2))]}"
+        --split-waste-percent "${wastes[$((seed % 11 % 3))]}")
+    check "${tag}_limits" "${pat}" "${tgt}" "${bounds[$((seed % 13 % 2))]}" ${injectivity[@]+"${injectivity[@]}"}
 done
+limits=()
 
 # Fixed instances, from a larger random search, where a split's combining step rejects a
 # pair of entries that are both disjunctions. Unit propagation cannot see from either
@@ -148,5 +160,14 @@ check empty_into_edge_noninjective "${workdir}/empty.lad" "${workdir}/edge.lad" 
 # The worked example in dev_docs/split-counting.md.
 check worked_example "${fixed}/worked_example_pattern.csv" "${fixed}/worked_example_target.csv" 1000
 
-echo "${checked} instances checked, ${splits} of them split, ${nested} with nested splits, ${fails} failed"
-[ "${fails}" -eq 0 ]
+# Two fixed instances, from a random search, for what is left behind by an abandoned split. In
+# the first, a later split would use a result cached inside the abandoned one, whose nodes
+# have gone. In the second, the abandoned split is at the root, where the search starts out at
+# proof level 0, so its lines would not be wiped with the rest.
+limits=(--split-table-limit 4 --split-pair-limit 3 --split-waste-percent 100)
+check abandoned_cached_result "${fixed}/abandoned_cached_result_pattern.lad" "${fixed}/abandoned_cached_result_target.lad" 16
+limits=(--split-table-limit 2 --split-pair-limit 30 --split-waste-percent 100 --split-cache-limit 1)
+check abandoned_at_root "${fixed}/abandoned_at_root_pattern.lad" "${fixed}/abandoned_at_root_target.lad" 4
+
+echo "${checked} instances checked, ${splits} of them split, ${nested} with nested splits, ${abandoned} with abandoned splits, ${fails} failed"
+[ "${fails}" -eq 0 ] && [ "${abandoned}" -ge 30 ]
