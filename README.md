@@ -249,14 +249,17 @@ heuristics in more detail in [jair/McCreeshPST18], and [cpaior/ArchibaldDHMPT19]
 restarting search algorithm. There is currently no paper describing the entire algorithm, but
 [icgt/McCreeshP020] summarises the main aspects of it.
 
-Two further search heuristics, taken from LAD2025 [artint/Solnon26], are available behind flags
-and are off by default. `--variable-ordering domwdeg` branches on the pattern vertex with the
-smallest ratio of domain size to weighted degree [ecai/BoussemartHLS04], where weights grow on the
-pattern pairs and vertices involved in each failure. `--value-saving` tries first, for each pattern
-vertex, the target vertex it had in the largest consistent partial assignment seen so far, and then
-the usual value ordering. Use value saving together with `domwdeg`: with the default variable
-ordering, every restart starts by branching on the same variables, value saving makes it pick the
-same values too, and the restarts stop diversifying the search.
+Two further search heuristics are taken from LAD2025 [artint/Solnon26]. The variable ordering
+(`--variable-ordering domwdeg`, the default) branches on the pattern vertex with the smallest
+ratio of domain size to weighted degree [ecai/BoussemartHLS04], where weights grow on the pattern
+pairs and vertices involved in each failure; `--variable-ordering dom` gives the older smallest
+domain first ordering, with ties broken by degree. Value saving (`--value-saving`) tries first,
+for each pattern vertex, the target vertex it had in the largest consistent partial assignment
+seen so far, and then the usual value ordering. It is on by default for decision problems and off
+by default when counting, where it makes no difference without restarts; `--no-value-saving`
+turns it off. Use value saving together with `domwdeg`: with the `dom` ordering, every restart
+starts by branching on the same variables, value saving makes it pick the same values too, and
+the restarts stop diversifying the search.
 
 The clique solver (with its default configuration) is a branch and bound solver that uses a greedy
 colouring both as the bound function, and as a branching heuristic. It is based upon the "domains of
