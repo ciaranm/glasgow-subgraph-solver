@@ -360,12 +360,72 @@ Sharing can also make a rendering longer. Every ordering of a set of values is o
 it is multiplied out in one table, and when the search finds one a vertex at a time, its nodes for
 what is left are shared, and have names.
 
+## Staging
+
+With `--staged`, the first round is the cheap one that staging always does (the original graph
+only, no NDS, a small backtrack budget), and it does not split. It also gives up at its first
+solution, before counting or logging it, by restarting into the second round as if it had run
+out of backtracks. So the first round can only conclude that there are no solutions, which is
+where staging pays: an instance with none that the cheap round refutes never builds the
+supplemental graphs. Otherwise the second round builds them and splits as usual, from the
+start.
+
+The second round resumes from nothing, because splitting never records nogoods
+(`might_have_watches`). This is needed, and is not just caution. Splitting relies on every
+constraint that involves an assigned vertex being in the domains already, and a nogood with
+two or more of its vertices unassigned at a split is not. The first round's nogoods only cut
+out non-solutions, so one that goes unenforced does no harm. One that is propagated inside a
+component's search does, when it cites a decision above the split: it removes solutions from
+the component's table that lead nowhere under that decision, because another component has
+no solutions or none that fit, and the table is cached under the component's domains alone.
+Where it is used again and that decision was different, those solutions are missing. This is
+what clause learning does to component caching in #SAT (Sang et al., "Combining Component
+Caching and Clause Learning for Effective Model Counting", SAT 2004), with injectivity as a
+further way for a component's solutions to lead nowhere. The component's assumption does not
+give that decision either, so the proof would not go through.
+
+It is rare. With nogoods let in, `random_homomorphism_test.cc` still passes, and the first
+undercount took about 60,000 random instances to find. `test-instances/split_staged_nogood.bash`
+is one of them, from a later search with a fixed value ordering: a tree with 12 vertices in a
+target with 18 has 14,890 solutions, and staged splitting with nogoods counts 14,886 with any
+first round of 2 to 40 backtracks, and 14,890 if the caches are emptied at every insertion. So
+the nogoods are dropped: dropping them costs at most the cheap round's budget. Because the first round logs neither
+solutions nor nogoods, nothing it did is left in the core, and the proof's ending is the same as
+without staging. (Staged counting is allowed under proof without splitting too, since #131, but
+there the first round's solutions and nogoods do carry across the restart.)
+
+`random_homomorphism_test.cc` checks staged splitting against the oracle and, with first rounds
+of one and four backtracks, against plain counting on the sparse instances, where both rounds
+are seen many times, with and without a limit on the tables that the second round's splits
+reach. Counting the first round's solutions, or letting it split, fails those
+checks. `split_proof_sweep.bash` runs all its random instances staged too, half of them with a
+first round of one backtrack and half with the default, and half with limits that abandon
+splits. It also has a fixed instance that the first round refutes by search.
+
+On the 14,621 pairs of the standard families, without proofs, at S = 10⁶, with a 100 s
+timeout, 128 at a time on one machine, staged and unstaged splitting give the same count on
+every pair both finish. Staged finishes five fewer and two more; the five take between 79 s
+and 96 s unstaged.
+Of the 13,503 both finish:
+
+- the first round concludes on 2,272, all with no solutions, mostly images and meshes. They
+  take 55 s in all against 501 s, with a geometric mean of 0.11 over those taking at least
+  100 ms either way;
+- 7,400 go on to the second round, and take 8,727 s against 8,891 s; per pair, the
+  geometric mean is 1.05 and the median 1.08 over those taking at least 100 ms. The worst
+  are si6_m4D pairs with a few dozen solutions, at about 2.3× (230 ms to 540 ms);
+- the remaining 3,831 conclude before the search starts, either way;
+- in all, 8,800 s against 9,410 s.
+
+The second round starts from the same root as an unstaged search: staging used to leave the
+vertices that its first round fixed at the root unpropagated over the supplemental graphs, which
+cost splitting a lot (si4_b06m_m800.09 went from 1.5 s to a timeout), and now refixes them.
+
 ## Restrictions and testing
 
 It is refused, rather than silently disabled, in these cases:
 
-- with induced mappings, less-constraints, threads, restarts, staging or an enumerate
-  callback;
+- with induced mappings, less-constraints, threads, restarts or an enumerate callback;
 - with local injectivity, because there are no proofs for it. Splitting would work: two
   vertices in different components could clash only if they have a common in-neighbour.
   Everything splitting does, though, is meant to be provable;
@@ -374,6 +434,23 @@ It is refused, rather than silently disabled, in these cases:
 - with proof logging, unless there is a counting statement to prove.
 
 See [option-compatibility.md](option-compatibility.md).
+
+Restarts are refused because they would give wrong counts, and not only because they are
+unproved. When counting, a restart's nogoods cut out solutions that have already been
+counted, so unlike the staged first round's (see [Staging](#staging)), they have to be
+enforced. A nogood with vertices in two components at a split cannot be: neither component's
+search sees all of it, and combining by footprint does not know about it, so its solutions
+are counted again. One inside a component that cites a decision above the split makes the
+component's table depend on more than its cache key. And a restart from inside a
+component's search would leave a partial table that has been counted nowhere. With the
+refusal taken out, and restarts made only outside component searches, the path on 5 vertices
+4–0–1–2–3 into the 7-vertex target with edges 1-2 0-3 1-3 1-4 3-4 0-5 1-5 3-5 1-6 2-6 3-6,
+which has 126 solutions, is counted as 128 (`--variable-ordering domwdeg --value-ordering
+degree --restarts luby --luby-constant 1 --split-components 20`), and about one in ten of
+6,000 small random instances is overcounted, with or without the caches. It could be made
+sound by splitting only where every nogood already has a false literal, or by joining
+components that share a nogood and adding what is left of each nogood to the cache keys.
+Neither is done.
 
 `random_homomorphism_test.cc` checks it against the brute-force oracle on the oracle's
 instances. It also checks it against plain counting on 1,600 sparser instances:

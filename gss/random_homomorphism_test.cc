@@ -295,6 +295,14 @@ TEST_CASE("random instances: solver enumeration matches the brute-force oracle")
                         auto split_count = solve_homomorphism_problem(pattern, target, params);
                         CHECK(split_count.solution_count == int(expected.size()));
                         CHECK(split_count.complete);
+
+                        // Staged, the first round gives up at its first solution, so
+                        // whatever it found must not be counted twice or lost.
+                        params.staged = true;
+                        auto staged_split_count = solve_homomorphism_problem(pattern, target, params);
+                        CHECK(staged_split_count.solution_count == int(expected.size()));
+                        CHECK(staged_split_count.complete);
+                        params.staged = false;
                     }
                     params.split_components = std::nullopt;
 
@@ -346,6 +354,7 @@ TEST_CASE("random instances: splitting into components matches plain counting")
     mt19937 rng{0x5b1e};
 
     unsigned long long splits = 0, nested_splits = 0, clears = 0;
+    unsigned long long staged_concluded_early = 0, staged_went_on = 0, staged_abandoned = 0;
     unsigned long long tried = 0, tried_and_made = 0, abandoned = 0, abandoned_for_pairs = 0, known_too_large = 0, abandoned_for_work = 0;
     for (auto & family : all_families()) {
         for (int iter = 0; iter < 100; ++iter) {
@@ -384,6 +393,39 @@ TEST_CASE("random instances: splitting into components matches plain counting")
                     splits += stat(split, "splits");
                     nested_splits += stat(split, "nested_splits");
                     clears += stat(split, "split_cache_clears");
+                }
+
+                // Staged, with first rounds of one and of four backtracks. The first round
+                // does not split and gives up at its first solution, so it concludes only
+                // where there are none, and otherwise the second round splits from the
+                // start. Both must be seen, or this has tested only one of them. Then the same
+                // when the second round also abandons splits.
+                for (auto [budget, threshold, tables] : {
+                         std::tuple{1u, ~0ull, std::optional<unsigned long long>{}},
+                         std::tuple{4u, ~0ull, std::optional<unsigned long long>{}},
+                         std::tuple{1u, 1ull, std::optional{5ull}},
+                         std::tuple{4u, 16ull, std::optional{1ull}}}) {
+                    INFO("family " << family.name() << ", iteration " << iter
+                                   << ", |pattern|=" << np << ", |target|=" << nt
+                                   << ", injectivity=" << int(injectivity) << ", staged, first round " << budget
+                                   << ", threshold=" << threshold << ", table limit=" << (tables ? std::to_string(*tables) : "none")
+                                   << "\n  pattern:" << describe(pattern)
+                                   << "\n  target:" << describe(target)
+                                   << "\n  plain=" << plain.solution_count);
+                    params.split_components = threshold;
+                    params.split_table_limit = tables;
+                    params.split_cache_limit = 1ull << 30;
+                    params.staged = true;
+                    params.staged_first_round_backtracks = budget;
+                    auto staged = solve_homomorphism_problem(pattern, target, params);
+                    CHECK(staged.solution_count == plain.solution_count);
+                    CHECK(staged.complete);
+                    auto rounds = stat(staged, "staged_rounds");
+                    staged_concluded_early += (1 == rounds);
+                    staged_went_on += (2 == rounds);
+                    staged_abandoned += stat(staged, "split_abandoned");
+                    params.staged = false;
+                    params.split_table_limit = std::nullopt;
                 }
 
                 // Likewise when splits over the threshold are tried, and abandoned for
@@ -431,6 +473,9 @@ TEST_CASE("random instances: splitting into components matches plain counting")
     CHECK(splits > 1000);
     CHECK(nested_splits > 100);
     CHECK(clears > 100);
+    CHECK(staged_concluded_early > 500);
+    CHECK(staged_went_on > 2000);
+    CHECK(staged_abandoned > 500);
     INFO("tried " << tried << ", made " << tried_and_made << ", abandoned " << abandoned << ", for pairs " << abandoned_for_pairs << ", known " << known_too_large << ", for work " << abandoned_for_work);
     CHECK(tried_and_made > 1000);
     CHECK(abandoned > 1000);

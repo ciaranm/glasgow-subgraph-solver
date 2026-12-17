@@ -47,6 +47,23 @@ auto gss::innards::might_have_watches(const HomomorphismParams & params) -> bool
     // it must enable watches even under a no-restart schedule: the transition's
     // restart-resumption nogoods are what stop Stage 2 re-exploring (and, when counting,
     // re-counting) the region Stage 1 already searched.
+    //
+    // Splitting is the exception, and has to be. It relies on every constraint that involves
+    // an assigned vertex being in the domains already, and a nogood with two or more of its
+    // vertices unassigned at a split is not. A component's search is proved under an
+    // assumption that says only what its domains are, and its result is cached under those
+    // domains, but a nogood propagated inside it can cite a decision above the split. It
+    // then removes solutions from the component's table that lead nowhere under that
+    // decision, because of another component, but that are needed where the table is used
+    // again and the decision was different: an undercount, which
+    // test-instances/split_staged_nogood.bash shows. So splitting never records nogoods,
+    // and its staged first round gives up at its first solution instead (see
+    // HomomorphismSearcher::set_splitting), leaving the second round nothing to resume
+    // from: it searches the whole tree. Restarts proper are refused when splitting, since
+    // their nogoods also cut out solutions that have been counted (see "Restrictions and
+    // testing" in dev_docs/split-counting.md).
+    if (params.split_components)
+        return false;
     return params.staged || params.restarts_schedule->might_restart();
 }
 

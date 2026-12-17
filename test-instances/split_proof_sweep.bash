@@ -14,6 +14,10 @@
 # that some splits are refused, some accepted with a small clash set, and some nested.
 # Each instance is then done again with --split-table-limit, with limits so small that splits are
 # often abandoned, and what they wrote to the statement and the proof has to be taken back.
+# Each instance is also run staged, half of them with those limits too, and with a first round of
+# either one backtrack or the default. That round does not split and gives up at its first
+# solution, so it either concludes that there are none, which needs no statement, or hands over
+# to a second round that splits as usual.
 # Then seven fixed instances from test-instances/split, described below.
 # The instances come from awk's random numbers, so they may differ between awk
 # implementations; every one of them is checked the same way.
@@ -67,6 +71,8 @@ fails=0
 checked=0
 splits=0
 nested=0
+staged_one=0
+staged_two=0
 abandoned=0
 shared=0
 
@@ -94,6 +100,8 @@ check() {
     fi
     echo "${out}" | grep -q '^splits = [1-9]' && splits=$((splits + 1))
     echo "${out}" | grep -q '^nested_splits = [1-9]' && nested=$((nested + 1))
+    echo "${out}" | grep -q '^staged_rounds = 1' && staged_one=$((staged_one + 1))
+    echo "${out}" | grep -q '^staged_rounds = 2' && staged_two=$((staged_two + 1))
     echo "${out}" | grep -q '^split_abandoned = [1-9]' && abandoned=$((abandoned + 1))
     echo "${out}" | grep -q '^statement_nodes_shared = [1-9]' && shared=$((shared + 1))
 
@@ -135,6 +143,11 @@ for seed in $(seq 1 150); do
     limits=(--split-table-limit "${table_limits[$((seed % 5))]}" --split-pair-limit "${pair_limits[$((seed % 7 % 2))]}"
         --split-waste-percent "${wastes[$((seed % 11 % 3))]}")
     check "${tag}_limits" "${pat}" "${tgt}" "${bounds[$((seed % 13 % 2))]}" ${injectivity[@]+"${injectivity[@]}"}
+    # staged: seeds that are 0 or 2 modulo 4 without limits, and 1 or 3 with them
+    [ $((seed % 2)) -eq 0 ] && limits=()
+    first_round=()
+    [ $((seed % 4)) -le 1 ] && first_round=(--staged-first-round-backtracks 1)
+    check "${tag}_staged" "${pat}" "${tgt}" "${bounds[$((seed % 4))]}" ${injectivity[@]+"${injectivity[@]}"} --staged ${first_round[@]+"${first_round[@]}"}
 done
 limits=()
 
@@ -151,6 +164,10 @@ done
 # and rejects a pair because the second runs out of values while the first does not. The
 # rejected pair has no distinct nodes, so its proof must use the second set alone.
 check free_set_impossible "${fixed}/free_set_impossible_pattern.lad" "${fixed}/free_set_impossible_target.lad" 1000000
+
+# Staged, with no solutions, so that the first round refutes it by search, without the
+# supplemental graphs. With them, the instance is refuted before search.
+check staged_k4_k33 "$(dirname "$0")/k4.lad" "$(dirname "$0")/k33.lad" 1000000 --staged
 
 # Patterns with no vertices, whose one solution is the empty one.
 printf '0\n' > "${workdir}/empty.lad"
@@ -175,4 +192,5 @@ limits=(--split-table-limit 50 --split-pair-limit 30 --split-waste-percent 100)
 check abandoned_footprint "${fixed}/abandoned_footprint_pattern.lad" "${fixed}/abandoned_footprint_target.lad" 1
 
 echo "${checked} instances checked, ${splits} of them split, ${nested} with nested splits, ${abandoned} with abandoned splits, ${shared} with shared nodes, ${fails} failed"
+echo "staged: ${staged_one} concluded in the first round, ${staged_two} went on to the second"
 [ "${fails}" -eq 0 ] && [ "${abandoned}" -ge 30 ] && [ "${shared}" -ge 30 ]
