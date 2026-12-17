@@ -92,6 +92,10 @@ namespace gss
 
         auto number_of_nodes() const -> int;
 
+        /// Forgets every node from this one on, so that its id is the next to be used. What
+        /// was written for them is the caller's to remove from the stream.
+        auto take_back_from(int node) -> void;
+
         /// A node's count, as written.
         auto count(int node) const -> const loooong &;
     };

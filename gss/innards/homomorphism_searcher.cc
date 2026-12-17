@@ -10,9 +10,11 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 
 using namespace gss;
 using namespace gss::innards;
@@ -68,6 +70,57 @@ namespace
         return result;
     }
 
+    // A table that is finished, which does not change again, and so is shared between the
+    // caches and whatever uses it: the entries in order of footprint, with these keys end to
+    // end.
+    struct FinishedTable
+    {
+        unsigned width;
+        vector<int> keys;
+        vector<loooong> counts;
+
+        // For each entry and each position in the key, the next entry whose key differs from
+        // this one's there or before. Entries that agree on the first few positions are next
+        // to each other, so this steps over all those that share whatever was wrong there.
+        vector<unsigned> past;
+
+        FinishedTable(unsigned w, const FootprintCounts & from) :
+            width(w),
+            past(w * from.size())
+        {
+            keys.reserve(w * from.size());
+            counts.reserve(from.size());
+            for (auto * entry : in_key_order(from)) {
+                keys.insert(keys.end(), entry->first.begin(), entry->first.end());
+                counts.push_back(entry->second);
+            }
+            for (auto i = counts.size(); i-- > 0;) {
+                bool same = i + 1 < counts.size();
+                for (unsigned p = 0; p < width; ++p) {
+                    same = same && keys[i * width + p] == keys[(i + 1) * width + p];
+                    past[i * width + p] = same ? past[(i + 1) * width + p] : i + 1;
+                }
+            }
+        }
+
+        auto size() const -> std::size_t
+        {
+            return counts.size();
+        }
+        auto empty() const -> bool
+        {
+            return counts.empty();
+        }
+        auto key(std::size_t i) const -> std::span<const int>
+        {
+            return {keys.data() + i * width, width};
+        }
+        auto key_vector(std::size_t i) const -> vector<int>
+        {
+            return {keys.begin() + i * width, keys.begin() + (i + 1) * width};
+        }
+    };
+
     // With a counting statement, the statement node for each entry of a table.
     using FootprintGates = std::unordered_map<vector<int>, int, FootprintHash>;
 
@@ -121,7 +174,7 @@ namespace gss::innards
     struct SplitResult
     {
         vector<unsigned> layout;
-        FootprintCounts combined;
+        std::shared_ptr<const FinishedTable> combined = std::make_shared<FinishedTable>(0, FootprintCounts{});
 
         // With a counting statement: each entry's node, and the assumption that the split's
         // vertices stay within their domains, under which the entries' nodes cover every
@@ -133,7 +186,7 @@ namespace gss::innards
     // A component's table, and with a counting statement, as for SplitResult.
     struct ComponentResult
     {
-        FootprintCounts counts;
+        std::shared_ptr<const FinishedTable> table;
         FootprintGates gates;
         string assumption;
     };
@@ -145,11 +198,53 @@ namespace gss::innards
     {
         std::unordered_map<CacheKey, SplitResult, CacheKeyHash> splits;
         std::unordered_map<CacheKey, ComponentResult, CacheKeyHash> components;
+
+        // Splits that were abandoned for being too large, so as not to try them again. Only
+        // ever a hint: whether a split is too large also depends on what is around it.
+        std::unordered_set<CacheKey, CacheKeyHash> too_large;
+
         unsigned long long split_hits = 0, component_hits = 0;
 
         // Roughly what the caches hold, and how many times they have been emptied for
         // reaching HomomorphismParams::split_cache_limit.
         unsigned long long bytes = 0, clears = 0;
+
+        // While a split that could be abandoned is under way, the results added since the
+        // outermost such split began. If one is abandoned, those from inside it go with it:
+        // with a counting statement, they are made of nodes that are being taken back, and
+        // without one, they go too, so that the search is the same either way.
+        struct Inserted
+        {
+            bool is_split;
+            const CacheKey * key;
+            unsigned long long bytes;
+        };
+        vector<Inserted> inserted;
+        unsigned tentative = 0;
+        unsigned long long evictions = 0;
+
+        auto note_inserted(bool is_split, const CacheKey & key, unsigned long long entry_bytes) -> void
+        {
+            if (tentative)
+                inserted.push_back(Inserted{is_split, &key, entry_bytes});
+        }
+
+        // Everything since there were this many, unless the caches have been emptied since
+        // then, in which case everything.
+        auto evict_since(std::size_t start, unsigned long long clears_then) -> void
+        {
+            if (clears != clears_then)
+                start = 0;
+            for (; inserted.size() > start; inserted.pop_back()) {
+                auto & i = inserted.back();
+                if (i.is_split)
+                    splits.erase(splits.find(*i.key));
+                else
+                    components.erase(components.find(*i.key));
+                bytes -= i.bytes;
+                ++evictions;
+            }
+        }
 
         // Make room for an entry of about this many bytes: emptying the caches loses only
         // the work in them, since every entry can be worked out again.
@@ -158,6 +253,8 @@ namespace gss::innards
             if (bytes + entry_bytes > limit && bytes > 0) {
                 splits.clear();
                 components.clear();
+                too_large.clear();
+                inserted.clear();
                 bytes = 0;
                 ++clears;
             }
@@ -165,10 +262,10 @@ namespace gss::innards
         }
     };
 
-    // Roughly the memory a cache entry takes, counting the hash table's nodes and the keys.
-    auto approximate_bytes(const CacheKey & key, const FootprintCounts & counts, std::size_t width) -> unsigned long long
+    // Roughly the memory a cache entry takes, counting the keys and each count's digits.
+    auto approximate_bytes(const CacheKey & key, const FinishedTable & table) -> unsigned long long
     {
-        return 64 + 8 * key.size() + counts.size() * (96 + 4 * width);
+        return 192 + 8 * key.size() + table.size() * (48 + 8 * table.width);
     }
 
     // What worth_splitting works in, kept from one call to the next so that a node that is
@@ -422,6 +519,30 @@ auto HomomorphismSearcher::footprint(const HomomorphismAssignments & assignments
     return key;
 }
 
+auto HomomorphismSearcher::add_to_table(const vector<int> & key, const loooong & count) -> void
+{
+    auto [where, inserted] = _table->counts.try_emplace(key);
+    where->second += count;
+    if (inserted)
+        ++_table_entries;
+}
+
+auto HomomorphismSearcher::work_done(unsigned long long nodes) const -> unsigned long long
+{
+    // a search node takes very roughly as long as looking at this many pairs of entries
+    return 1000 * nodes + _combining_pairs + 10 * _delivered_entries;
+}
+
+auto HomomorphismSearcher::out_of_work(unsigned long long nodes) const -> bool
+{
+    return double(work_done(nodes)) > _work_limit;
+}
+
+auto HomomorphismSearcher::tables_too_large() const -> bool
+{
+    return _table_entries > _table_limit;
+}
+
 auto HomomorphismSearcher::count_last_vertex(HomomorphismAssignments & assignments, const HomomorphismDomain & last,
     loooong & solution_count) -> SearchResult
 {
@@ -440,15 +561,18 @@ auto HomomorphismSearcher::count_last_vertex(HomomorphismAssignments & assignmen
             auto n_clashing = clashing.count();
             for (auto t : clashing) {
                 key[*i] = int(t);
-                ++_table->counts[key];
+                add_to_table(key, loooong{1});
             }
             if (last.count > n_clashing) {
                 key[*i] = -1;
-                _table->counts[key] += loooong{static_cast<unsigned long>(last.count - n_clashing)};
+                add_to_table(key, loooong{static_cast<unsigned long>(last.count - n_clashing)});
             }
         }
         else
-            _table->counts[key] += loooong{static_cast<unsigned long>(last.count)};
+            add_to_table(key, loooong{static_cast<unsigned long>(last.count)});
+
+        if (tables_too_large())
+            return SearchResult::SplitTooLarge;
     }
     else
         solution_count += loooong{static_cast<unsigned long>(last.count)};
@@ -510,6 +634,21 @@ auto HomomorphismSearcher::add_extra_stats(std::list<std::string> & stats) const
         stats.push_back("component_cache_hits = " + to_string(_split_caches ? _split_caches->component_hits : 0));
         stats.push_back("component_cache_entries = " + to_string(_split_caches ? _split_caches->components.size() : 0));
         stats.push_back("split_cache_clears = " + to_string(_split_caches ? _split_caches->clears : 0));
+        stats.push_back("split_pairs = " + to_string(_combining_pairs));
+        stats.push_back("split_delivered_entries = " + to_string(_delivered_entries));
+        stats.push_back("split_most_table_entries = " + to_string(_most_table_entries));
+        if (params.split_table_limit) {
+            stats.push_back("split_cache_evictions = " + to_string(_split_caches ? _split_caches->evictions : 0));
+            stats.push_back("split_tried = " + to_string(_tried_splits));
+            stats.push_back("split_tried_and_made = " + to_string(_tried_and_made));
+            stats.push_back("split_abandoned = " + to_string(_abandoned_splits));
+            stats.push_back("split_abandoned_for_pairs = " + to_string(_abandoned_for_pairs));
+            stats.push_back("split_abandoned_for_work = " + to_string(_abandoned_for_work));
+            stats.push_back("split_known_too_large = " + to_string(_known_too_large));
+            stats.push_back("split_held_back = " + to_string(_held_back));
+            stats.push_back("split_wasted_nodes = " + to_string(_wasted_nodes));
+            stats.push_back("split_wasted_pairs = " + to_string(_wasted_pairs));
+        }
     }
 }
 
@@ -540,7 +679,9 @@ auto HomomorphismSearcher::restarting_search(
     if (! branch_domain) {
         if (_table) {
             auto key = footprint(assignments);
-            ++_table->counts[key];
+            add_to_table(key, loooong{1});
+            if (tables_too_large())
+                return SearchResult::SplitTooLarge;
             if (_split_proof)
                 _entries = {{key, -1}};
             return SearchResult::SatisfiableButKeepGoing;
@@ -577,10 +718,25 @@ auto HomomorphismSearcher::restarting_search(
             return SearchResult::Satisfiable;
     }
 
+    // If a split is abandoned here, this is for putting back what that changes for the nodes
+    // below, on the way out.
+    struct RestoreOnExit
+    {
+        double & where;
+        double value;
+        ~RestoreOnExit()
+        {
+            where = value;
+        }
+    } restore_try_split_up_to{_try_split_up_to, _try_split_up_to};
+
     if (_splitting) {
+        // an attempt at a split above here has used up its allowance, and will catch this
+        if (out_of_work(nodes))
+            return SearchResult::SplitTooLarge;
         if (1 == std::count_if(domains.begin(), domains.end(), [](const auto & d) { return ! d.fixed; }))
             return count_last_vertex(assignments, *branch_domain, solution_count);
-        if (auto result = split_into_components(assignments, domains, nodes, propagations, solution_count, depth, restarts_schedule))
+        if (auto result = split_into_components(assignments, domains, branch_domain->v, nodes, propagations, solution_count, depth, restarts_schedule))
             return *result;
     }
 
@@ -635,9 +791,11 @@ auto HomomorphismSearcher::restarting_search(
         if (proof) {
             if (auto hp = model.proofs()) {
                 hp->guessing(depth, int(branch_domain->v), int(*f_v));
-                // branching on branch_v->*f_v forward-checks using its supplemental adjacency; emit
-                // any still-pending supplemental for this antecedent before the propagation.
-                hp->materialise_adjacency_for(int(branch_domain->v), int(*f_v));
+                // Forward-checking emits what it uses (see propagate_adjacency_constraints), but
+                // only follows the undirected argument: otherwise, emit any still-pending
+                // supplemental for this antecedent before the propagation.
+                if (model.directed())
+                    hp->materialise_adjacency_for(int(branch_domain->v), int(*f_v));
             }
         }
 
@@ -678,6 +836,10 @@ auto HomomorphismSearcher::restarting_search(
 
         case SearchResult::Aborted:
             return SearchResult::Aborted;
+
+        case SearchResult::SplitTooLarge:
+            // the split that catches this restores the assignments
+            return SearchResult::SplitTooLarge;
 
         case SearchResult::Restart:
             // restore assignments before posting nogoods, it's easier
@@ -752,7 +914,7 @@ auto HomomorphismSearcher::restarting_search(
         return SearchResult::Unsatisfiable;
 }
 
-auto HomomorphismSearcher::worth_splitting(const Domains & domains) -> bool
+auto HomomorphismSearcher::worth_splitting(const Domains & domains) -> optional<double>
 {
     // This runs at every node, and most nodes are not split, so it is kept cheap: see
     // SplitScreen.
@@ -770,7 +932,7 @@ auto HomomorphismSearcher::worth_splitting(const Domains & domains) -> bool
             ++n_unassigned;
         }
     if (n_unassigned < 2)
-        return false;
+        return nullopt;
 
     // Edges in either direction join a component.
     int n_components = 0;
@@ -797,7 +959,7 @@ auto HomomorphismSearcher::worth_splitting(const Domains & domains) -> bool
         ++n_components;
     }
     if (n_components < 2)
-        return false;
+        return nullopt;
 
     // Every table the combining builds is keyed by footprint, over some of the vertices, so
     // the number of possible footprints bounds them all, and a split with too many is not
@@ -832,7 +994,10 @@ auto HomomorphismSearcher::worth_splitting(const Domains & domains) -> bool
         }
     }
 
-    const double log_limit = std::log2(double(*params.split_components));
+    // With a limit on the tables' sizes, a split with more than that is tried anyway, unless
+    // one was abandoned above here and this one is not much smaller.
+    const double log_threshold = std::log2(double(*params.split_components));
+    const double log_limit = params.split_table_limit ? max(log_threshold, _try_split_up_to) : log_threshold;
     unsigned n_clashing_vertices = 0;
     double log_footprints = 0.0;
     for (auto & d : domains) {
@@ -849,20 +1014,21 @@ auto HomomorphismSearcher::worth_splitting(const Domains & domains) -> bool
             n_clash_values += unsigned(popcount(clashing | (enclosing ? enclosing[w] : 0)));
         }
         if (clashes && ++n_clashing_vertices > log_limit)
-            return false;
+            return nullopt;
         if (clashes || e) {
             log_footprints += std::log2(double(n_clash_values) + 1.0);
             if (log_footprints > log_limit)
-                return false;
+                return nullopt;
         }
     }
 
-    return true;
+    return log_footprints;
 }
 
 auto HomomorphismSearcher::split_into_components(
     HomomorphismAssignments & assignments,
     const Domains & domains,
+    unsigned branch_v,
     unsigned long long & nodes,
     unsigned long long & propagations,
     loooong & solution_count,
@@ -877,8 +1043,30 @@ auto HomomorphismSearcher::split_into_components(
     // solutions below this node are the combinations of one solution per component in which
     // no two such vertices clash, and each component can be searched on its own, keeping only
     // each solution's footprint, which is enough to tell which combinations clash.
-    if (! worth_splitting(domains))
+    auto log_footprints = worth_splitting(domains);
+    if (! log_footprints)
         return nullopt;
+
+    // With a limit on the tables' sizes, a split over the threshold is an attempt: if it
+    // turns out too large, this is an ordinary search node after all. Nothing outside the
+    // split has changed by then, except for what is taken back when it is abandoned.
+    const double log_threshold = std::log2(double(*params.split_components));
+    const bool attempt = *log_footprints > log_threshold;
+    // What an attempt may cost is whatever is left of the waste allowed, and there is only
+    // another once at least half of that is left, so attempts get longer as the search does.
+    const auto work_before = work_done(nodes);
+    const double waste_allowed = double(params.split_waste_percent) / 100.0 * double(work_before + 10'000'000);
+    if (attempt && double(_wasted_work) > waste_allowed / 2) {
+        ++_held_back;
+        return nullopt;
+    }
+
+    // Having failed here, the nodes below have to get at least half way down to the threshold
+    // before another attempt, so there are few on any path.
+    auto give_up = [&]() -> optional<SearchResult> {
+        _try_split_up_to = log_threshold + max(0.0, *log_footprints - log_threshold) / 2;
+        return nullopt;
+    };
 
     // From here on the split is made, so what follows can take its time: worth_splitting
     // has already found the components and the vertices that could clash, but cheaply
@@ -961,9 +1149,8 @@ auto HomomorphismSearcher::split_into_components(
                         clashes.emplace_back(i, j);
                 }
 
-    ++_splits;
-    if (_table)
-        ++_nested_splits;
+    if (attempt)
+        ++_tried_splits;
 
     // With a counting statement, the literal for this split's vertices staying within their
     // domains: the split's result is proved under it, so that a cached result can be used
@@ -986,7 +1173,7 @@ auto HomomorphismSearcher::split_into_components(
             _entries.clear();
         }
 
-        if (result.combined.empty()) {
+        if (result.combined->empty()) {
             if (_split_proof)
                 statement_line(assignments, {});
             return SearchResult::Unsatisfiable;
@@ -994,7 +1181,7 @@ auto HomomorphismSearcher::split_into_components(
 
         if (! enclosing) {
             // layout is empty, and so combined has the one entry
-            for (auto & [_, count] : result.combined)
+            for (auto & count : result.combined->counts)
                 solution_count += count;
             if (_split_proof) {
                 auto node = result.gates.begin()->second;
@@ -1012,12 +1199,17 @@ auto HomomorphismSearcher::split_into_components(
             for (auto v : result.layout)
                 layout_to_enclosing.push_back(*enclosing->index_of(v));
             std::map<vector<int>, vector<pair<vector<int>, int>>> nodes;
-            for (auto & [combined_key, count] : result.combined) {
+            _delivered_entries += result.combined->size();
+            for (std::size_t i = 0; i < result.combined->size(); ++i) {
+                auto combined_key = result.combined->key(i);
                 for (unsigned k = 0; k < result.layout.size(); ++k)
                     key[layout_to_enclosing[k]] = enclosing->image(layout_to_enclosing[k], combined_key[k]);
-                enclosing->counts[key] += count;
-                if (_split_proof)
-                    nodes[key].emplace_back(combined_key, result.gates.at(combined_key));
+                add_to_table(key, result.combined->counts[i]);
+                if (_split_proof) {
+                    auto combined_key_vector = result.combined->key_vector(i);
+                    auto gate = result.gates.at(combined_key_vector);
+                    nodes[key].emplace_back(move(combined_key_vector), gate);
+                }
             }
             if (_split_proof) {
                 vector<string> gates;
@@ -1029,7 +1221,14 @@ auto HomomorphismSearcher::split_into_components(
             }
         }
 
-        return SearchResult::SatisfiableButKeepGoing;
+        // only an enclosing table can have grown
+        return tables_too_large() ? SearchResult::SplitTooLarge : SearchResult::SatisfiableButKeepGoing;
+    };
+
+    auto count_split = [&] {
+        ++_splits;
+        if (enclosing)
+            ++_nested_splits;
     };
 
     // The result depends only on the unassigned vertices' domains, and on which members of
@@ -1053,7 +1252,12 @@ auto HomomorphismSearcher::split_into_components(
         _split_caches = std::make_unique<SplitCaches>();
     if (auto cached = _split_caches->splits.find(split_key); cached != _split_caches->splits.end()) {
         ++_split_caches->split_hits;
+        count_split();
         return deliver(cached->second);
+    }
+    if (attempt && _split_caches->too_large.contains(split_key)) {
+        ++_known_too_large;
+        return give_up();
     }
 
     // Under injectivity, vertices that are components on their own, whose images the
@@ -1108,6 +1312,11 @@ auto HomomorphismSearcher::split_into_components(
         if (! in_free_set[c])
             order.push_back(c);
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return size_estimate[a] < size_estimate[b]; });
+    // An attempt can be at a split with large components, where counting the solutions of the
+    // smallest is a waste if another has none. If so, the variable ordering may well know
+    // which, so that one goes first.
+    if (attempt)
+        std::stable_partition(order.begin(), order.end(), [&](int c) { return c == component[branch_v]; });
     const int n_searched = order.size();
     vector<int> position(n_components, n_searched);
     for (int s = 0; s < n_searched; ++s)
@@ -1153,16 +1362,35 @@ auto HomomorphismSearcher::split_into_components(
         _split_proof->derive_footprints(lemmas);
     };
 
+    // An entry too large for the caches would empty them, and then be emptied itself before
+    // long. That only happens with a limit on the tables' sizes, rather than the threshold's
+    // on the footprints.
+    auto worth_caching = [&](unsigned long long entry_bytes) {
+        return ! params.split_table_limit || entry_bytes <= params.split_cache_limit / 8;
+    };
+
     // Count each component on its own, into its own table, and combine the tables into
-    // result. Returns false if aborted, and leaves result empty if there are no solutions.
-    // With a counting statement, also derive that under the split's assumption, its
-    // solutions lie in one of result's nodes.
-    auto count_and_combine = [&]() -> bool {
+    // result, leaving it empty if there are no solutions. With a counting statement, also
+    // derive that under the split's assumption, its solutions lie in one of result's nodes.
+    enum class Outcome
+    {
+        Done,
+        Aborted,
+        TooLarge
+    };
+    const auto assignments_size = assignments.values.size();
+    const auto nodes_before = nodes, pairs_before = _combining_pairs, entries_before = _table_entries;
+    const auto wasted_nodes_before = _wasted_nodes, wasted_pairs_before = _wasted_pairs, wasted_work_before = _wasted_work;
+    bool too_many_pairs = false;
+    auto work_before_last_component = work_before;
+    auto count_and_combine = [&]() -> Outcome {
         vector<ComponentTable> tables(n_searched);
+        vector<std::shared_ptr<const FinishedTable>> finished_tables(n_searched);
         vector<FootprintGates> table_gates(n_searched);
         for (int s = 0; s < n_searched; ++s) {
             int c = order[s];
             auto & table = tables[s];
+            work_before_last_component = work_done(nodes);
             Domains component_domains;
             vector<const HomomorphismDomain *> component_vertices;
             for (auto * d : by_vertex)
@@ -1194,8 +1422,11 @@ auto HomomorphismSearcher::split_into_components(
 
             if (auto cached = _split_caches->components.find(component_key); cached != _split_caches->components.end()) {
                 ++_split_caches->component_hits;
-                table.counts = cached->second.counts;
+                finished_tables[s] = cached->second.table;
                 table_gates[s] = cached->second.gates;
+                _table_entries += finished_tables[s]->size();
+                if (tables_too_large())
+                    return Outcome::TooLarge;
             }
             else {
                 // The component's search makes its own decisions, under its own assumption,
@@ -1223,7 +1454,10 @@ auto HomomorphismSearcher::split_into_components(
 
                 switch (search_result) {
                 case SearchResult::Aborted:
-                    return false;
+                    return Outcome::Aborted;
+                case SearchResult::SplitTooLarge:
+                    assignments.values.resize(assignments_size);
+                    return Outcome::TooLarge;
                 case SearchResult::Unsatisfiable:
                 case SearchResult::SatisfiableButKeepGoing:
                     break;
@@ -1244,22 +1478,27 @@ auto HomomorphismSearcher::split_into_components(
                     searched.gates = table_gates[s];
                 }
 
-                searched.counts = table.counts;
-                _split_caches->make_room(approximate_bytes(component_key, table.counts, table.vertices.size()), params.split_cache_limit);
-                _split_caches->components.emplace(move(component_key), move(searched));
+                finished_tables[s] = std::make_shared<FinishedTable>(table.vertices.size(), table.counts);
+                table.counts = FootprintCounts{};
+                if (auto bytes = approximate_bytes(component_key, *finished_tables[s]); worth_caching(bytes)) {
+                    searched.table = finished_tables[s];
+                    _split_caches->make_room(bytes, params.split_cache_limit);
+                    auto where = _split_caches->components.emplace(move(component_key), move(searched)).first;
+                    _split_caches->note_inserted(false, where->first, bytes);
+                }
             }
 
-            if (table.counts.empty()) {
+            if (finished_tables[s]->empty()) {
                 if (_split_proof)
                     _split_proof->rup({"~" + result.assumption}, true);
-                return true;
+                return Outcome::Done;
             }
         }
 
         // Each free set's vertices take distinct values from its domain, less the images of
         // these keys. Whether there are enough values for every free set, and if so, how
         // many ways there are, and with a counting statement, each free set's values.
-        auto place_free_sets = [&](const vector<int> & left_key, const vector<int> * right_key, loooong & ways,
+        auto place_free_sets = [&](std::span<const int> left_key, std::span<const int> right_key, loooong & ways,
                                    vector<vector<int>> * set_values) -> bool {
             ways = loooong{1};
             for (auto & free_set : free_sets) {
@@ -1267,10 +1506,9 @@ auto HomomorphismSearcher::split_into_components(
                 for (auto & t : left_key)
                     if (-1 != t)
                         values.reset(t);
-                if (right_key)
-                    for (auto & t : *right_key)
-                        if (-1 != t)
-                            values.reset(t);
+                for (auto & t : right_key)
+                    if (-1 != t)
+                        values.reset(t);
                 auto d = values.count();
                 if (set_values)
                     set_values->emplace_back(values.begin(), values.end());
@@ -1313,8 +1551,11 @@ auto HomomorphismSearcher::split_into_components(
         // needs. With free sets, the last step places them too, pair by pair, so that its
         // table is keyed only by what the enclosing table needs.
         vector<unsigned> layout;
-        FootprintCounts combined;
-        combined.emplace(vector<int>{}, loooong{1});
+        auto combined = std::make_shared<const FinishedTable>(0, FootprintCounts{{vector<int>{}, loooong{1}}});
+        unsigned long long combined_entries = 0;
+
+        // the images of the left entry being looked at, by which entry that was
+        vector<std::size_t> taken_by(model.target_size, 0);
         // with a counting statement, -1 for the empty key's node, which is true
         FootprintGates combined_gates;
         combined_gates.emplace(vector<int>{}, -1);
@@ -1324,11 +1565,18 @@ auto HomomorphismSearcher::split_into_components(
             const bool place = s + 1 == n_searched && ! free_sets.empty();
             const int after = place ? n_searched : s;
 
-            vector<pair<unsigned, unsigned>> compare;
+            // Two entries clash if they have any image in common: vertices in different
+            // components that could both take an image are always a clashing pair, under
+            // injectivity, and otherwise there are no clashes. So only the positions in
+            // clashing pairs need looking at.
+            vector<unsigned> compare_left, compare_right;
             for (unsigned a = 0; a < layout.size(); ++a)
-                for (unsigned b = 0; b < table.vertices.size(); ++b)
-                    if (clashing_vertices.contains({layout[a], table.vertices[b]}))
-                        compare.emplace_back(a, b);
+                if (std::any_of(table.vertices.begin(), table.vertices.end(), [&](auto v) { return clashing_vertices.contains({layout[a], v}); }))
+                    compare_left.push_back(a);
+            for (unsigned b = 0; b < table.vertices.size(); ++b)
+                if (std::any_of(layout.begin(), layout.end(), [&](auto v) { return clashing_vertices.contains({v, table.vertices[b]}); }))
+                    compare_right.push_back(b);
+            std::fill(taken_by.begin(), taken_by.end(), 0);
 
             // where each entry of the new key comes from: the combined key, or the table's
             vector<unsigned> new_layout;
@@ -1344,6 +1592,8 @@ auto HomomorphismSearcher::split_into_components(
                     take.emplace_back(true, b);
                 }
 
+            const auto entries_before_next = _table_entries;
+
             FootprintCounts next;
             // with a counting statement, the pairs that make up each new entry, and the new
             // entries each combined entry goes into
@@ -1353,7 +1603,7 @@ auto HomomorphismSearcher::split_into_components(
             // free sets' values, and whether they can be placed
             struct Placed
             {
-                const vector<int> *left_key, *right_key;
+                vector<int> left_key, right_key;
                 vector<int> key;
                 vector<vector<int>> values;
                 bool possible;
@@ -1363,19 +1613,39 @@ auto HomomorphismSearcher::split_into_components(
             loooong ways;
             vector<vector<int>> set_values;
             unsigned long long pairs_considered = 0;
-            auto right_entries = in_key_order(table.counts);
-            for (auto * left_entry : in_key_order(combined))
-                for (auto * right_entry : right_entries) {
-                    auto & [left_key, left_count] = *left_entry;
-                    auto & [right_key, right_count] = *right_entry;
-                    // the number of footprints bounds this, but the bound can still be large
-                    if (0 == (++pairs_considered % 65536) && params.timeout->should_abort())
-                        return false;
+            auto & right_table = *finished_tables[s];
+            for (std::size_t l = 0; l < combined->size(); ++l) {
+                auto left_key = combined->key(l);
+                auto & left_count = combined->counts[l];
+                for (auto a : compare_left)
+                    if (-1 != left_key[a])
+                        taken_by[left_key[a]] = l + 1;
 
+                for (std::size_t r = 0, next_r; r < right_table.size(); r = next_r) {
+                    auto right_key = right_table.key(r);
+                    auto & right_count = right_table.counts[r];
+                    next_r = r + 1;
+
+                    // the number of footprints bounds this, but the bound can still be large
+                    ++_combining_pairs;
+                    if (0 == (++pairs_considered % 65536)) {
+                        if (params.timeout->should_abort())
+                            return Outcome::Aborted;
+                        if (out_of_work(nodes))
+                            return Outcome::TooLarge;
+                    }
+                    if (attempt && pairs_considered > params.split_pair_limit) {
+                        ++_abandoned_for_pairs;
+                        too_many_pairs = true;
+                        return Outcome::TooLarge;
+                    }
+
+                    // at the first clash, go past every entry that has the same one
                     bool compatible = true;
-                    for (auto [a, b] : compare)
-                        if (left_key[a] != -1 && left_key[a] == right_key[b]) {
+                    for (auto b : compare_right)
+                        if (-1 != right_key[b] && taken_by[right_key[b]] == l + 1) {
                             compatible = false;
+                            next_r = right_table.past[r * right_table.width + b];
                             break;
                         }
                     if (! compatible)
@@ -1385,33 +1655,41 @@ auto HomomorphismSearcher::split_into_components(
                         key[k] = take[k].first ? right_key[take[k].second] : left_key[take[k].second];
 
                     set_values.clear();
-                    bool possible = ! place || place_free_sets(left_key, &right_key, ways, _split_proof ? &set_values : nullptr);
+                    bool possible = ! place || place_free_sets(left_key, right_key, ways, _split_proof ? &set_values : nullptr);
                     if (place && _split_proof && _split_proof->proving())
-                        placed.push_back(Placed{&left_key, &right_key, key, set_values, possible});
+                        placed.push_back(Placed{combined->key_vector(l), right_table.key_vector(r), key, set_values, possible});
                     if (! possible)
                         continue;
 
+                    auto [where, inserted] = next.try_emplace(key);
                     if (place) {
                         loooong both_counts;
                         both_counts.add_product(left_count, right_count);
-                        next[key].add_product(both_counts, ways);
+                        where->second.add_product(both_counts, ways);
                     }
                     else
-                        next[key].add_product(left_count, right_count);
+                        where->second.add_product(left_count, right_count);
+
+                    if (inserted) {
+                        ++_table_entries;
+                        if (tables_too_large())
+                            return Outcome::TooLarge;
+                    }
 
                     if (_split_proof) {
-                        auto left = combined_gates.at(left_key), right = table_gates[s].at(right_key);
+                        auto both = combined->key_vector(l), right_key_vector = right_table.key_vector(r);
+                        auto left = combined_gates.at(both), right = table_gates[s].at(right_key_vector);
+                        goes_into[both].insert(key);
                         vector<int> children{right};
                         if (-1 != left)
                             children.push_back(left);
                         for (unsigned f = 0; f < set_values.size(); ++f)
                             children.push_back(_split_proof->distinct(free_sets[f].vertices, set_values[f]));
-                        auto both = left_key;
-                        both.insert(both.end(), right_key.begin(), right_key.end());
+                        both.insert(both.end(), right_key_vector.begin(), right_key_vector.end());
                         next_parts[key].emplace_back(move(both), _split_proof->conjunction(children));
-                        goes_into[left_key].insert(key);
                     }
                 }
+            }
 
             if (_split_proof) {
                 // Each new entry's node is the or of its pairs. Then, for each combined entry,
@@ -1428,8 +1706,8 @@ auto HomomorphismSearcher::split_into_components(
                     next_gates.emplace(k, told_apart_disjunction(*_split_proof, parts, both_vertices));
                 vector<long> steps;
                 for (auto & pair_placed : placed) {
-                    vector<string> premises{"~" + result.assumption, "~" + _split_proof->gate(table_gates[s].at(*pair_placed.right_key))};
-                    if (auto left = combined_gates.at(*pair_placed.left_key); -1 != left)
+                    vector<string> premises{"~" + result.assumption, "~" + _split_proof->gate(table_gates[s].at(pair_placed.right_key))};
+                    if (auto left = combined_gates.at(pair_placed.left_key); -1 != left)
                         premises.push_back("~" + _split_proof->gate(left));
                     auto lines = place_free_sets_proof(premises, pair_placed.values, pair_placed.possible,
                         pair_placed.possible ? optional<int>{next_gates.at(pair_placed.key)} : nullopt);
@@ -1459,19 +1737,23 @@ auto HomomorphismSearcher::split_into_components(
                 combined_gates = move(next_gates);
             }
 
+            _most_table_entries = max(_most_table_entries, _table_entries);
             if (next.empty())
-                return true;
+                return Outcome::Done;
 
-            combined = move(next);
+            // what is left is the new table, without the two that went into it
+            _table_entries = entries_before_next + next.size() - combined_entries - right_table.size();
+            combined_entries = next.size();
+            combined = std::make_shared<const FinishedTable>(new_layout.size(), next);
+            finished_tables[s].reset();
             layout = move(new_layout);
         }
 
         // With nothing searched, the free sets are placed on their own.
         if (! free_sets.empty() && 0 == n_searched) {
-            vector<int> empty;
             loooong ways;
             vector<vector<int>> set_values;
-            bool possible = place_free_sets(empty, nullptr, ways, _split_proof ? &set_values : nullptr);
+            bool possible = place_free_sets({}, {}, ways, _split_proof ? &set_values : nullptr);
             if (_split_proof) {
                 optional<int> node;
                 if (possible) {
@@ -1492,23 +1774,110 @@ auto HomomorphismSearcher::split_into_components(
                     combined_gates.emplace(vector<int>{}, *node);
             }
             if (! possible)
-                return true;
-            combined = FootprintCounts{{vector<int>{}, ways}};
+                return Outcome::Done;
+            combined = std::make_shared<const FinishedTable>(0, FootprintCounts{{vector<int>{}, ways}});
         }
 
         result.layout = move(layout);
         result.combined = move(combined);
         if (_split_proof)
             result.gates = move(combined_gates);
-        return true;
+        return Outcome::Done;
     };
 
-    if (! count_and_combine())
+    // What an attempt teaches the variable ordering is about a component on its own, which can
+    // be a bad guide to the whole, so an abandoned one is to leave nothing behind.
+    auto pair_weights = attempt ? _pair_weights : decltype(_pair_weights){};
+    auto vertex_weights = attempt ? _vertex_weights : decltype(_vertex_weights){};
+    auto total_weights = attempt ? _total_weights : decltype(_total_weights){};
+    const auto enclosing_work_limit = _work_limit;
+    const auto enclosing_table_limit = _table_limit;
+    if (attempt) {
+        if (*params.split_table_limit < _table_limit - std::min(_table_limit, _table_entries))
+            _table_limit = _table_entries + *params.split_table_limit;
+        _work_limit = std::min(_work_limit, double(work_before) + waste_allowed - double(_wasted_work));
+    }
+
+    // Any split can be abandoned inside an attempt, since it is under the attempt's limits. The
+    // one that every attempt has is on its work: a large enough table limit is none at all.
+    const bool could_be_abandoned = _work_limit != std::numeric_limits<double>::infinity();
+    const auto inserted_before = _split_caches->inserted.size();
+    const auto clears_before = _split_caches->clears;
+    if (could_be_abandoned) {
+        ++_split_caches->tentative;
+        if (_split_proof)
+            _split_proof->start_tentative();
+        // the root's node starts out at level 0, which nothing wipes
+        if (proof)
+            proof->start_level(depth + 1);
+    }
+    auto outcome = count_and_combine();
+    if (could_be_abandoned) {
+        if (Outcome::TooLarge == outcome) {
+            // what the component searches left at this node's level and below mentions
+            // what is about to go, and nothing else has been logged there yet
+            if (proof) {
+                proof->back_up_to_level(depth + 1);
+                proof->forget_level(depth + 1);
+            }
+            if (_split_proof)
+                _split_proof->take_back_tentative();
+            _split_caches->evict_since(inserted_before, clears_before);
+        }
+        else if (_split_proof)
+            _split_proof->keep_tentative();
+        if (0 == --_split_caches->tentative)
+            _split_caches->inserted.clear();
+    }
+    const bool ran_out_of_work = out_of_work(nodes);
+    _table_limit = enclosing_table_limit;
+    _work_limit = enclosing_work_limit;
+    _most_table_entries = max(_most_table_entries, _table_entries);
+    const auto entries_used = _table_entries - entries_before;
+    _table_entries = entries_before;
+    switch (outcome) {
+    case Outcome::Aborted:
         return SearchResult::Aborted;
 
-    _split_caches->make_room(approximate_bytes(split_key, result.combined, result.layout.size()), params.split_cache_limit);
-    auto & stored = _split_caches->splits.emplace(move(split_key), move(result)).first->second;
-    return deliver(stored);
+    case Outcome::TooLarge:
+        ++_abandoned_splits;
+        if (ran_out_of_work)
+            ++_abandoned_for_work;
+        if (attempt) {
+            _pair_weights = move(pair_weights);
+            _vertex_weights = move(vertex_weights);
+            _total_weights = move(total_weights);
+        }
+        // all of it, including whatever was already wasted inside it
+        _wasted_nodes = wasted_nodes_before + nodes - nodes_before;
+        _wasted_pairs = wasted_pairs_before + _combining_pairs - pairs_before;
+        _wasted_work = wasted_work_before + work_done(nodes) - work_before;
+        // if it was mostly the enclosing splits' tables, this one may be fine elsewhere
+        if (attempt && ! ran_out_of_work && (too_many_pairs || entries_used > *params.split_table_limit / 2)) {
+            _split_caches->make_room(64 + 8 * split_key.size(), params.split_cache_limit);
+            _split_caches->too_large.insert(move(split_key));
+        }
+        return give_up();
+
+    case Outcome::Done:
+        if (attempt) {
+            ++_tried_and_made;
+            // if a component had no solutions, an ordinary search would have had to find that
+            // out too, but not to count the solutions of the components before it
+            if (result.combined->empty())
+                _wasted_work = wasted_work_before + (work_before_last_component - work_before);
+        }
+        break;
+    }
+
+    count_split();
+    if (auto bytes = approximate_bytes(split_key, *result.combined); worth_caching(bytes)) {
+        _split_caches->make_room(bytes, params.split_cache_limit);
+        auto where = _split_caches->splits.emplace(move(split_key), move(result)).first;
+        _split_caches->note_inserted(true, where->first, bytes);
+        return deliver(where->second);
+    }
+    return deliver(result);
 }
 
 auto HomomorphismSearcher::degree_sort(
@@ -1649,10 +2018,16 @@ auto HomomorphismSearcher::propagate_adjacency_constraints(HomomorphismDomain & 
 {
     const auto & graph_pairs_to_consider = model.pattern_adjacency_bits(current_assignment.pattern_vertex, d.v);
 
-    // Lazy supplemental proofs: every value this forward-check removes from dom(d.v) is an
-    // adjacency-based elimination whose branch-consequence a later Hall confinement may cite,
-    // so materialise the supplemental for (d.v, removed value) below. Snapshot dom(d.v) now;
-    // skipped once nothing is left to defer (or with proofs off).
+    // Lazy supplemental proofs: every value this forward-check removes from dom(d.v) has to be
+    // false by unit propagation from the branch, since a later nogood or Hall confinement may
+    // need it. What makes value c false, once v is assigned to w, is the constraint that if
+    // d.v is at c then v is at one of c's neighbours, since v is nowhere else. For a value
+    // that the original graph's row removes, that constraint is in the model. So only the
+    // values that the supplemental rows then remove need a supplemental, and only the one for
+    // (d.v, c) about v. Snapshot dom(d.v) just after the original graph's row; skipped once
+    // nothing is left to defer (or with proofs off).
+    //
+    // That uses that the rows are symmetric, so when directed, take everything for (d.v, c).
     const bool lazy_proof = proof && model.proofs() && model.proofs()->has_pending_supplementals();
     SVOBitset lazy_proof_before;
     if (lazy_proof)
@@ -1736,6 +2111,10 @@ auto HomomorphismSearcher::propagate_adjacency_constraints(HomomorphismDomain & 
 
     track(0, _filter_activations.search[0]);
 
+    if constexpr (! directed_)
+        if (lazy_proof)
+            lazy_proof_before = d.values;
+
     // and for each remaining graph pair...
     for (unsigned g = 1; g < model.max_graphs; ++g) {
         // if we're adjacent...
@@ -1778,7 +2157,10 @@ auto HomomorphismSearcher::propagate_adjacency_constraints(HomomorphismDomain & 
         for (auto c : removed) {
             // pattern_vertex_for_proof / target_vertex_for_proof are the identity on the index,
             // so (d.v, c) is already the proof-space (p, t) antecedent.
-            model.proofs()->materialise_adjacency_for(int(d.v), int(c));
+            if constexpr (directed_)
+                model.proofs()->materialise_adjacency_for(int(d.v), int(c));
+            else
+                model.proofs()->materialise_adjacency_between(int(d.v), int(current_assignment.pattern_vertex), int(c));
         }
     }
 
@@ -2080,7 +2462,8 @@ auto HomomorphismSearcher::propagate(bool initial, Domains & new_domains, Homomo
                 if (auto hp = model.proofs()) {
                     hp->unit_propagating(int(current_assignment->pattern_vertex), int(current_assignment->target_vertex));
                     // a forced var->val also forward-checks using its supplemental adjacency.
-                    hp->materialise_adjacency_for(int(current_assignment->pattern_vertex), int(current_assignment->target_vertex));
+                    if (model.directed())
+                        hp->materialise_adjacency_for(int(current_assignment->pattern_vertex), int(current_assignment->target_vertex));
                 }
             }
 

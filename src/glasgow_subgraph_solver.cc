@@ -110,6 +110,9 @@ auto main(int argc, char * argv[]) -> int
             ("decomposition", "Use decomposition") //
             ("split-components", "When counting, count each component of the unassigned pattern vertices on its own wherever the clash set, the target vertices that two components could both use, allows at most this many footprints", cxxopts::value<unsigned long long>()) //
             ("split-cache-limit", "With --split-components, empty the caches of split results when they reach about this many bytes", cxxopts::value<unsigned long long>()) //
+            ("split-table-limit", "With --split-components, also try splits over its threshold, abandoning them if the tables held reach this many entries", cxxopts::value<unsigned long long>()) //
+            ("split-pair-limit", "With --split-table-limit, abandon a split rather than combine two tables with more than this many pairs of entries", cxxopts::value<unsigned long long>()) //
+            ("split-waste-percent", "With --split-table-limit, try no more splits over the threshold while abandoned ones are more than this percentage of the work", cxxopts::value<unsigned>()) //
             ("split-statement", "With --split-components, write a counting statement to this file, a compressed form of the solutions that count_statement can render, and with --prove, prove the count by it (see dev_docs/counting-statements.md)", cxxopts::value<string>()) //
             ("cliques", "Use clique size constraints") //
             ("cliques-on-supplementals", "Use clique size constraints on supplemental graphs too") //
@@ -407,6 +410,24 @@ auto main(int argc, char * argv[]) -> int
             }
             params.split_cache_limit = options_vars["split-cache-limit"].as<unsigned long long>();
         }
+
+        if (options_vars.count("split-table-limit")) {
+            if (! options_vars.count("split-components")) {
+                cerr << "--split-table-limit needs --split-components" << endl;
+                return EXIT_FAILURE;
+            }
+            params.split_table_limit = options_vars["split-table-limit"].as<unsigned long long>();
+        }
+
+        for (auto option : {"split-pair-limit", "split-waste-percent"})
+            if (options_vars.count(option) && ! options_vars.count("split-table-limit")) {
+                cerr << "--" << option << " needs --split-table-limit" << endl;
+                return EXIT_FAILURE;
+            }
+        if (options_vars.count("split-pair-limit"))
+            params.split_pair_limit = options_vars["split-pair-limit"].as<unsigned long long>();
+        if (options_vars.count("split-waste-percent"))
+            params.split_waste_percent = options_vars["split-waste-percent"].as<unsigned>();
 
         if (options_vars.count("split-statement")) {
             if (! options_vars.count("split-components")) {

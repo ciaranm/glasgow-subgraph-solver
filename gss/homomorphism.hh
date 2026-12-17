@@ -147,8 +147,23 @@ namespace gss
         std::optional<unsigned long long> split_components;
 
         /// With split_components, roughly how many bytes the caches of split and component
-        /// results may hold before they are emptied. Emptying them costs only time.
+        /// results may hold before they are emptied. Emptying them costs only time. With
+        /// split_statement, the table for writing each statement node only once has the same
+        /// limit, and emptying it can repeat nodes.
         unsigned long long split_cache_limit = 1ull << 30;
+
+        /// With split_components, which it needs, also try splits over its threshold, and abandon one for an
+        /// ordinary search node if the tables it builds, with those of any splits inside it,
+        /// hold more than this many entries between them.
+        std::optional<unsigned long long> split_table_limit;
+
+        /// With split_table_limit, also abandon a split over the threshold rather than take a
+        /// combining step that would look at more than this many pairs of entries.
+        unsigned long long split_pair_limit = 1'000'000'000;
+
+        /// With split_table_limit, do not try another split over the threshold while the work
+        /// that went into abandoned ones is more than this percentage of all the work done.
+        unsigned split_waste_percent = 25;
 
         /// With split_components, which it needs, write a counting statement (see
         /// dev_docs/counting-statements.md) to this file as the search goes: a compressed

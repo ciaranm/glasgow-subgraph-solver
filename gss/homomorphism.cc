@@ -216,6 +216,9 @@ namespace
                         done = true;
                         break;
 
+                    case SearchResult::SplitTooLarge:
+                        throw std::logic_error{"a split that was too large was not caught"};
+
                     case SearchResult::Restart:
                         // Stage-1 -> Stage-2 transition (once): the cheap round did not
                         // conclude, so build (and, when proving, derive) the supplemental
@@ -442,6 +445,10 @@ namespace
                         case SearchResult::Aborted:
                             searchers[t]->watches.post_nogood(Nogood<HomomorphismAssignment>{});
                             break;
+
+                        case SearchResult::SplitTooLarge:
+                            // splitting is refused with threads
+                            throw std::logic_error{"a split in threaded search"};
 
                         case SearchResult::Restart:
                             break;
@@ -831,6 +838,7 @@ namespace
                 if (statement_root) {
                     split_proof->finish(*statement_root);
                     result.extra_stats.emplace_back("split_statement_file = " + *params.split_statement);
+                    split_proof->add_stats(result.extra_stats);
                 }
                 else if (proof) {
                     if (result.complete)
@@ -879,6 +887,8 @@ auto gss::solve_homomorphism_problem(
     // would fit that too, but it is refused because its proofs are not written.
     if (params.split_statement && ! params.split_components)
         throw UnsupportedConfiguration{"A counting statement needs splitting into components"};
+    if (params.split_table_limit && ! params.split_components)
+        throw UnsupportedConfiguration{"A limit on the tables of splits needs splitting into components"};
     if (params.split_components) {
         if (0 == *params.split_components)
             throw UnsupportedConfiguration{"Splitting into components needs a limit of at least 1, since every split has at least one possible footprint"};
@@ -928,7 +938,7 @@ auto gss::solve_homomorphism_problem(
     // one, nor one from an earlier run that could be mistaken for it.
     unique_ptr<SplitProof> split_proof;
     if (params.split_statement)
-        split_proof = make_unique<SplitProof>(proof, hom_proofs.get(), pattern.size(), target.size(), *params.split_statement);
+        split_proof = make_unique<SplitProof>(proof, hom_proofs.get(), pattern.size(), target.size(), *params.split_statement, params.split_cache_limit);
 
     SolveContext ctx{pattern, target, params, proof, hom_proofs.get(), split_proof.get(), {}, {}};
 

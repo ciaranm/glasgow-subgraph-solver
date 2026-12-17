@@ -68,12 +68,11 @@ C first, which fixes D and U by propagation, and then splits. Its counting state
 root [28] = (G->1 H->4) * one of
   | (C->6 D->2 U->3) * n2 * n18  [12]
   | (C->7 D->2 U->3) * n18 * n24  [12]
-  | (C->8 D->3 U->2) * {A B} = {9 10} * n37  [4]
+  | (C->8 D->3 U->2 V->17) * {A B} = {9 10} * (W X Y Z) in {(13 14 15 16) (16 15 14 13)}  [4]
 n2 [2] = {A B} = {5 7}  [2]
 n18 [6] = (V W X Y Z) in {(8 9 10 11 12) (8 12 11 10 9) (12 8 9 10 11) (12 11 10 9 8)
     (14 13 17 16 15) (14 15 16 17 13)}  [6]
 n24 [2] = {A B} = {5 6}  [2]
-n37 [2] = (V->17) * (W X Y Z) in {(13 14 15 16) (16 15 14 13)}  [2]
 ```
 
 `C->8` is one assignment, and `{A B} = {9 10}` is A and B at 9 and 10 in either order, so two
@@ -151,6 +150,9 @@ counted as they were there, even if they have gone from the vertex's domain sinc
 table the split builds is keyed by a footprint over some of those vertices, so S bounds each
 component's table, each intermediate table, and the pairs each combining step looks at.
 
+With `--split-table-limit` a split over S is tried anyway: see
+[Trying splits over the threshold](#trying-splits-over-the-threshold).
+
 The number of clashing pairs is the wrong thing to bound. A bound on it allows four nearly
 isolated vertices sharing about 4,400 target vertices, whose second combining step looks at
 10¹¹ pairs, and on the benchmarks below it ran out of memory on 179 instances and overran
@@ -171,6 +173,46 @@ components again and lists its clashing pairs.
 On the 311 instances of the sweep in [Results](#results) that never split, search the same
 number of nodes either way, and take at least 1 s plainly, splitting costs 1.03× (p90 1.07×,
 at worst 1.18×).
+
+## Trying splits over the threshold
+
+The number of possible footprints can be a very loose bound: it ignores the edges and the
+injectivity inside a component, and counts vertices that end up in free sets. With
+`HomomorphismParams::split_table_limit` (the hidden `--split-table-limit`), a split over S is an
+*attempt*. It goes ahead, and if it gets too large it is abandoned, and the node branches as if
+the split had been refused. S still decides which splits are sure to be made.
+
+Nothing outside a split changes until it hands over its result, so abandoning one is only a
+matter of unwinding to it (`SearchResult::SplitTooLarge`). An attempt is abandoned when:
+
+- its tables, with those of the splits inside it, hold more than `split_table_limit` entries;
+- one combining step looks at more than `split_pair_limit` pairs of entries;
+- it has used up its allowance of work, measured in search nodes and table entries rather than
+  time, so that a search can be repeated. Without this, searching a component on its own, without
+  the other components' images to prune it, can take far longer than the whole search would, with
+  hardly anything in its tables.
+
+A split under S that is inside an attempt is under the attempt's limits too. These keep failed
+attempts from costing too much:
+
+- The allowance is whatever is left of `split_waste_percent` of all the work so far, and an attempt
+  is only made when at least half of that is left, so attempts get longer as the search does. To
+  start it off, the work so far counts as 10^7 more than it is, or about 10^4 nodes. Work in
+  an abandoned attempt is wasted, and so is counting the solutions of some components of a split
+  when another turns out to have none.
+- Below a node whose split was abandoned, the number of footprints has to come at least half way
+  down to S, on a log scale, before another attempt.
+- The splits that were too large are remembered, under their cache keys.
+
+An abandoned attempt also leaves nothing behind that could steer the search. Its dom/wdeg weights
+go, because what they say about a component on its own can be a bad guide to the whole: with
+them kept, one instance took ten times as long. So do the results cached inside it, for the
+reason in [Taking back an abandoned split](#taking-back-an-abandoned-split). An attempt searches
+the component with the branching vertex first, since if a component has no solutions, the
+variable ordering may well know which.
+
+The right limit is small. Splits that are worth making have tiny tables, and large tables, even when
+they fit in memory, take longer than splitting further down.
 
 ## The last vertex
 
@@ -277,8 +319,10 @@ from inside the proof.
 
 `count_statement --render` (`gss/counting_statement_render.hh`) writes a statement for people
 to read, as definitions. A node gets a name if it has more than one object and is either
-shared or multiplied by another such node. Everything else is multiplied out in place. What all of a definition's alternatives assign alike is written once
-in front of them. Alternatives that differ only in their values become a table, and a table
+shared or multiplied by another such node. Everything else is multiplied out in place. A shared
+node whose name would only be mentioned once, because the alternatives that share it are written
+together, goes in place of the mention if it is a single line itself. What all of a definition's
+alternatives assign alike is written once in front of them. Alternatives that differ only in their values become a table, and a table
 is factored into the product of its projections where it is one, with a block that is every
 ordering of one set of values written as `{u v} = {3 4}`, and one that is every way of
 giving its vertices distinct values from a larger set as `{u v} distinct in {3 4 5}`. A
@@ -293,22 +337,28 @@ written while going over one, it is gone over in order of footprint. The default
 ordering is random, though, and standard libraries turn the same random numbers into different
 choices, so for the same statement everywhere, fix it, as with `--value-ordering none`.
 
-For example, si2_b09m_m400.08 has 6,451,200 solutions. Its statement is 136 KB, and it renders
-in 20 lines, starting:
+For example, si2_b09m_m400.08 has 6,451,200 solutions. Its statement is 4 KB (137 KB before
+[sharing nodes](#sharing-nodes)), and the whole of it renders as:
 
 ```
 root [6451200] = (0->0 1->4 2->15 3->18 ...) * one of
+  | (7->137) * {12 16} = {182 329} * {23 25 28} = {86 109 155} * {32 34} = {8 78} *
+        {45 49} = {134 186} * {67 69} = {135 188} * {68 71} = {144 279} * {70 73} = {211 307} *
+        {47 51 52 54 55} = {156 200 203 235 306} * {78 79} distinct in {37 75 125 177 245 263 266
+        321}  [2580480]
   | (7->329) * {12 16} = {137 182} * {23 25 28} = {86 109 155} * {32 34} = {8 78} *
         {45 49} = {134 186} * {67 69} = {135 188} * {68 71} = {144 279} * {70 73} = {211 307} *
-        n2  [1935360]
-  | ...
-n2 [5040] = {47 51 52 54 55} = {156 200 203 235 306} * {78 79} distinct in {1 41 90 98 104 216
-    284}  [5040]
+        {47 51 52 54 55} = {156 200 203 235 306} * {78 79} distinct in {1 41 90 98 104 216
+        284}  [1935360]
+  | (7->182) * {12 16} = {137 329} * {23 25 28} = {86 109 155} * {32 34} = {8 78} *
+        {45 49} = {134 186} * {67 69} = {135 188} * {68 71} = {144 279} * {70 73} = {211 307} *
+        {47 51 52 54 55} = {156 200 203 235 306} * {78 79} distinct in {1 41 46 90 267 371
+        374}  [1935360]
 ```
 
-Without free sets (see [Interchangeable vertices](#interchangeable-vertices)) it renders in 64
-lines: in place of `n2`, seven alternatives, one per value of vertex 78, each with 79 at one of
-the other six and a further node for the permutation.
+Sharing can also make a rendering longer. Every ordering of a set of values is only recognised when
+it is multiplied out in one table, and when the search finds one a vertex at a time, its nodes for
+what is left are shared, and have names.
 
 ## Staging
 
@@ -346,10 +396,11 @@ there the first round's solutions and nogoods do carry across the restart.)
 
 `random_homomorphism_test.cc` checks staged splitting against the oracle and, with first rounds
 of one and four backtracks, against plain counting on the sparse instances, where both rounds
-are seen many times. Counting the first round's solutions, or letting it split, fails those
-checks. `split_proof_sweep.bash` runs a quarter of its instances staged with a first round of
-one backtrack and a quarter with the default, and a fixed instance that the first round
-refutes by search.
+are seen many times, with and without a limit on the tables that the second round's splits
+reach. Counting the first round's solutions, or letting it split, fails those
+checks. `split_proof_sweep.bash` runs all its random instances staged too, half of them with a
+first round of one backtrack and half with the default, and half with limits that abandon
+splits. It also has a fixed instance that the first round refutes by search.
 
 On the 14,621 pairs of the standard families, without proofs, at S = 10⁶, with a 100 s
 timeout, 128 at a time on one machine, staged and unstaged splitting give the same count on
@@ -492,6 +543,48 @@ proof relies on (`SplitProof::disjunction`):
   A −1 there means "at none of the members of the clash set that another child has", and at
   most one child of a trie node has it.
 
+### Sharing nodes
+
+The same node can come up many times: the same assignments below different decisions, or the
+combining of two tables from the caches done over again. So a node is only written the first
+time (`shared_node` in `split_proof.cc`), and after that it gets another parent. A node is looked
+up by its kind and contents: a cube's assignment, or the children. Since children are
+themselves shared, this finds equal subtrees from the bottom up. The ending also needs the vertex
+that tells an `or`'s children apart, and their values there, but those are facts about the children,
+so the ones from the first time are as good as any.
+
+This is sound because a gate's definition depends on nothing else: a second gate would have the same
+definition as the first. Nor can one node be two children of the same parent. An `and`'s children
+have disjoint scopes, and an `or`'s differ on a vertex. A footprint lemma is also derived only once
+for each node. What an abandoned split wrote is forgotten with it, so a later node cannot turn out
+to be one that has been taken back.
+
+The table is emptied when it reaches `split_cache_limit` bytes, after which nodes can be repeated.
+Without a proof, the statement goes to its file as it is written, and this table is what keeps its
+contents in memory.
+
+Sharing makes the statement smaller, and everything in the proof that is per node. It does not make
+the search smaller, or the part of the proof that follows the search.
+
+### Taking back an abandoned split
+
+Everything an abandoned split has written is sound: what it derived at level 0 is about gates it
+defined, or under an assumption it defined. But the gates would stay in the core, where every later
+propagation goes through them, and the nodes would be in the tagged formula. So both are taken
+back, in the one pass (`SplitProof::start_tentative`, `keep_tentative` and `take_back_tentative`):
+
+- The search's own levels are wiped, from the split's node down.
+- While any split that could be abandoned is under way, each line at level 0, gate, sub-gate and
+  node also goes on a log with how to remove it. Going back along the log removes lemmas before the
+  gates they mention, and gates before their children's. A gate goes as in the proof's ending, by
+  deleting each half of its definition with a witness. This is checked, and is possible here because
+  no gate is in the preserved set until the ending. Its name is then used again.
+- The statement's text is held back from its file meanwhile, and its end is cut off.
+
+Attempts nest, and each is a position in the log. The results cached inside an abandoned split are
+made of its nodes, so they are evicted, whether or not there is a statement, so that asking for
+one does not change the search.
+
 ### The proof's ending
 
 Every node's gate `g<i>` is defined into the core, both ways, when the node is written.
@@ -502,9 +595,18 @@ to the proof: the tagged formula does not mention them.
 At the end, the proof does the following:
 
 1. **Back to the input.** It derives the root, and deletes the adjacency and injectivity
-   constraints as implied by it: injectivity a pair at a time, then summed into the
-   at-most-ones. It then swaps the `x` variables for the statement's `y` in the preserved
-   set.
+   constraints as implied by it. First, for each pattern vertex, it derives that the vertex is
+   at none of the values that no solution gives it: one RUP from the root says that it is at
+   one of the others, and one cutting planes step with the at-most-one over `y` does the rest.
+   On a large sparse target that is most of the values, and it makes every adjacency row
+   headed by one, and every injectivity pair with one, immediate. The other adjacency rows
+   each follow from the root. Injectivity goes a pair at a time, for the vertices that
+   some solution puts at that value, then summed into the at-most-ones. Both of these are
+   hinted RUPs (`RowRefuter`): for each `or` with many children, and each pattern vertex and
+   value, a lemma says which of the children can put the vertex there, and the hints for a
+   row then only go through those. A row that would need too many hints is left to an
+   unhinted RUP. It then swaps the `x`
+   variables for the statement's `y` in the preserved set.
 2. **Activity and tags.** It defines activity and tags from the gates, top down, and adds
    them to the preserved set:
    - the root is active when its gate holds;
@@ -519,7 +621,9 @@ At the end, the proof does the following:
    row, from one child of an `and`, or from every child of an `or`.
 4. **The tagged formula's rows.** It derives the tagged formula's own rows, among them each
    `or`'s at-most-one tag. That is one cutting-planes step over the children's vertex
-   lemmas and the at-most-one on the vertex.
+   lemmas and the at-most-one on the vertex, weakened to the children's values, and another if
+   one child is at none of the others' values. No row lists the values that no child is at, so
+   the size of this does not depend on the target's.
 5. **Deletions.** It deletes everything else, each deletion checked with a one-line subproof
    that is a hinted RUP:
    - Deleting a tag's "active and child holds implies tag" row is where VeriPB checks that
@@ -527,7 +631,11 @@ At the end, the proof does the following:
    - The activity variables and the gates then leave the preserved set, and the gates'
      definitions go with witnesses.
 
-Every RUP in the ending is hinted, so no step propagates over the whole database. With the
+Nearly every RUP in the ending is hinted, so few steps propagate over the whole database: the
+exceptions are in step 1, one per pattern vertex for the unused values, the at-least-ones over
+`x`, and the rows that would need too many hints. That matters most for deletions of the input's rows:
+they are often the reasons for what VeriPB has propagated at the root, and after deleting a
+reason, the next unhinted RUP rebuilds all of that from nothing. With the
 deletions left to unhinted RUP, this part of the check takes 9.3 hours on si4_r001_m200.09,
 against 81 s with hints.
 
@@ -566,7 +674,8 @@ Checking time follows the number of search nodes rather than the proof's size. P
 of instances like these can be as slow, where the supplemental graphs make each RUP step
 expensive. On top of that, here a search step's unit propagation runs through every gate
 definition written so far, so checking is quadratic in the size of the search. Deleting
-injectivity needs a step per pair of pattern vertices per target vertex. Free sets account
+injectivity needs a step per pair of pattern vertices that some solution puts at the same
+target vertex. Free sets account
 for much of what is left: a build without them writes a 1.0 GB proof for si4_r001_m200.09,
 which takes 25 s to solve and two hours to check.
 
