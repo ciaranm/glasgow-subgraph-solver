@@ -765,6 +765,9 @@ auto SplitProof::finish_tagged(int root, long root_line) -> void
     for (int p = 0; p < size; ++p)
         for (unsigned j = 0; j < nodes[p].children.size(); ++j)
             parents[nodes[p].children[j]].emplace_back(p, j);
+    // the root's activity is its gate's, and not any selector's
+    if (! parents[root].empty())
+        throw ProofError{"the statement's root, node " + to_string(root) + ", has a parent"};
     auto selector = [&](int p, int j) { return CountingNodeKind::And == nodes[p].kind ? a(p) : t(p, j); };
     auto selector_index = [&](int c, int p, int j) {
         auto index = std::ranges::find(parents[c], pair{p, j}) - parents[c].begin();

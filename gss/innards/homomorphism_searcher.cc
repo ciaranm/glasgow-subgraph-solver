@@ -809,9 +809,8 @@ auto HomomorphismSearcher::worth_splitting(const Domains & domains) -> bool
     // in different components may clash, and otherwise none may.
     //
     // The images that a vertex in another component than v's could take are those in the
-    // union of the other components' domains. An image not in v's own component's union is
-    // in another's exactly when it is in some component's, and one in v's own component's
-    // union exactly when it is in two components' unions.
+    // union of the other components' domains. Every value of v's is in its own component's
+    // union, so it is in another's exactly when it is in two components' unions.
     const bool injective = params.injectivity == Injectivity::Injective;
     if (injective) {
         s.images.assign(std::size_t(n_components) * tw, 0);
@@ -841,12 +840,11 @@ auto HomomorphismSearcher::worth_splitting(const Domains & domains) -> bool
             continue;
         auto e = _table ? _table->index_of(d.v) : nullopt;
         const Word * values = d.values.words();
-        const Word * own = injective ? &s.images[std::size_t(s.component[d.v]) * tw] : nullptr;
         const Word * enclosing = e ? _table->clash_values[*e].words() : nullptr;
         bool clashes = false;
         unsigned n_clash_values = 0;
         for (unsigned w = 0; w < tw; ++w) {
-            Word clashing = injective ? values[w] & ((s.in_some[w] & ~own[w]) | (s.in_two[w] & own[w])) : 0;
+            Word clashing = injective ? values[w] & s.in_two[w] : 0;
             clashes = clashes || clashing;
             n_clash_values += unsigned(popcount(clashing | (enclosing ? enclosing[w] : 0)));
         }
@@ -943,12 +941,7 @@ auto HomomorphismSearcher::split_into_components(
         }
 
         for (unsigned i = 0; i < unassigned.size(); ++i) {
-            auto & own = component_images[component[unassigned[i]->v]];
-            auto elsewhere = in_some;
-            elsewhere.intersect_with_complement(own);
-            auto own_and_elsewhere = in_two;
-            own_and_elsewhere &= own;
-            elsewhere |= own_and_elsewhere;
+            auto elsewhere = in_two;
             elsewhere &= unassigned[i]->values;
             if (elsewhere.any())
                 clashing[i] = move(elsewhere);
@@ -1488,15 +1481,11 @@ auto HomomorphismSearcher::split_into_components(
                     node = _split_proof->conjunction(children);
                 }
                 if (_split_proof->proving()) {
+                    // the last line is what is wanted: that under the assumption, the
+                    // node holds, or that the assumption does not
                     auto lines = place_free_sets_proof({"~" + result.assumption}, set_values, possible, node);
-                    if (possible)
-                        lines.pop_back();
-                    vector<string> literals{"~" + result.assumption};
-                    if (node)
-                        literals.push_back(_split_proof->gate(*node));
-                    auto line = _split_proof->rup(literals, true);
+                    lines.pop_back();
                     _split_proof->forget(lines);
-                    combined_line = line;
                 }
                 combined_gates.clear();
                 if (node)

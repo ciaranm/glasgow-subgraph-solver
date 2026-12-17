@@ -230,7 +230,7 @@ auto HomomorphismProofs::need_elimination(int p, int t) -> void
 {
     if (! _eliminations.contains(std::pair{p, t})) {
         _proof->emit_proof_directive("setlvl 0;");
-        _eliminations[std::pair{p, t}] = _proof->emit_proof_line("rup 1 ~x" + _proof->variable_name(p, t) + _proof->assumption_suffix() + " >= 1 ;");
+        _eliminations[std::pair{p, t}] = _proof->emit_proof_line("rup 1 ~x" + _proof->variable_name(p, t) + " >= 1 ;");
         _proof->emit_proof_directive("setlvl " + std::to_string(_proof->active_level()) + ";");
     }
 }

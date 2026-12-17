@@ -156,6 +156,13 @@ check free_set_impossible "${fixed}/free_set_impossible_pattern.lad" "${fixed}/f
 # supplemental graphs. With them, the instance is refuted before search.
 check staged_k4_k33 "$(dirname "$0")/k4.lad" "$(dirname "$0")/k33.lad" 1000000 --staged
 
+# Patterns with no vertices, whose one solution is the empty one.
+printf '0\n' > "${workdir}/empty.lad"
+printf '2\n1 1\n1 0\n' > "${workdir}/edge.lad"
+check empty_into_empty "${workdir}/empty.lad" "${workdir}/empty.lad" 1
+check empty_into_edge "${workdir}/empty.lad" "${workdir}/edge.lad" 1
+check empty_into_edge_noninjective "${workdir}/empty.lad" "${workdir}/edge.lad" 1 --noninjective
+
 # The worked example in dev_docs/split-counting.md.
 check worked_example "${fixed}/worked_example_pattern.csv" "${fixed}/worked_example_target.csv" 1000
 
