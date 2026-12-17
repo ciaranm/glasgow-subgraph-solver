@@ -33,4 +33,20 @@ fi
 
 "${count_statement}" --render --format csv --pattern "${dir}/worked_example_pinned_pattern.csv" \
     --target "${dir}/worked_example_pinned_target.csv" "${workdir}/pinned.stmt" > "${workdir}/pinned.render" || exit 1
-diff "${dir}/worked_example_pinned.render" "${workdir}/pinned.render"
+diff "${dir}/worked_example_pinned.render" "${workdir}/pinned.render" || exit 1
+
+# The whole instance as LaTeX, split as soon as G and H are assigned: the limit is too high to
+# refuse a split, and --cliques is what keeps the result from being a list of every solution.
+out=$("${solver}" --count-solutions --value-ordering none --variable-ordering dom --cliques \
+    --split-components 1000000000000000000 --branch-first-on G,H --branch-assigning-first 1,4 \
+    --split-statement "${workdir}/whole.stmt" --format csv \
+    "${dir}/worked_example_pattern.csv" "${dir}/worked_example_target.csv") || exit 1
+if ! echo "${out}" | grep -q '^solution_count = 56$'; then
+    echo "expected 56 solutions:"
+    echo "${out}"
+    exit 1
+fi
+
+"${count_statement}" --latex "${workdir}/whole.tex" --format csv --pattern "${dir}/worked_example_pattern.csv" \
+    --target "${dir}/worked_example_target.csv" "${workdir}/whole.stmt" || exit 1
+diff "${dir}/worked_example_whole.tex" "${workdir}/whole.tex"

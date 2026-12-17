@@ -32,6 +32,32 @@ namespace
         vector<int> distincts;
     };
 
+    // One factor of a product: every way of putting some variables at the same number of
+    // values, every way of giving them distinct values from a larger set, or the rows of a
+    // table. The values of the first two are a single row.
+    struct Factor
+    {
+        enum class Kind
+        {
+            Permutation,
+            Distinct,
+            Table
+        };
+
+        Kind kind;
+        vector<int> variables;
+        vector<vector<int>> rows;
+    };
+
+    // The items, as f writes them, with something between each.
+    auto join(const vector<int> & items, const std::function<string(int)> & f, const string & separator) -> string
+    {
+        string s;
+        for (auto & i : items)
+            s += (s.empty() ? "" : separator) + f(i);
+        return s;
+    }
+
     struct Renderer
     {
         const CountingStatement & statement;
@@ -165,19 +191,11 @@ namespace
             return result;
         }
 
-        // One block of a table: "{u v} = {3 4}" if its rows are every way of putting its
-        // variables at the same set of values, one each; "{u v} distinct in {3 4 5}" if they
-        // are every way of putting them at distinct values of a set; and otherwise
-        // "(u v) in {(3 4) (4 7)}".
-        auto block_text(const Table & table, const vector<unsigned> & block) const -> string
+        // One block of a table, as every way of putting its variables at the same set of values
+        // or at distinct values of a larger one, if that is what its rows are.
+        auto block_factor(const Table & table, const vector<unsigned> & block) const -> Factor
         {
             auto rows = projection(table.rows, block);
-            auto list = [&](const vector<int> & items, auto && f) {
-                string s;
-                for (auto & i : items)
-                    s += (s.empty() ? "" : " ") + f(i);
-                return s;
-            };
             vector<int> variables;
             for (auto & c : block)
                 variables.push_back(table.variables[c]);
@@ -194,34 +212,42 @@ namespace
                     values.insert(row.begin(), row.end());
                 }
                 if (distinct && distinct_count(block.size(), values.size()) == loooong{(unsigned long)rows.size()}) {
-                    vector<int> sorted_values(values.begin(), values.end());
-                    return "{" + list(variables, names.variable) + (values.size() == block.size() ? "} = {" : "} distinct in {") + list(sorted_values, names.value) + "}";
+                    auto kind = values.size() == block.size() ? Factor::Kind::Permutation : Factor::Kind::Distinct;
+                    return Factor{kind, std::move(variables), {vector<int>(values.begin(), values.end())}};
                 }
             }
 
-            auto tuple = [&](const vector<int> & items, auto && f) {
-                return 1 == items.size() ? list(items, f) : "(" + list(items, f) + ")";
-            };
             std::sort(rows.begin(), rows.end());
-            string text = tuple(variables, names.variable) + " in {";
-            for (unsigned r = 0; r < rows.size(); ++r)
-                text += (0 == r ? "" : " ") + tuple(rows[r], names.value);
-            return text + "}";
+            return Factor{Factor::Kind::Table, std::move(variables), std::move(rows)};
         }
 
-        // A distinct node: "u in {3 4 5}" for one variable, otherwise as a table block.
-        auto distinct_text(int node) const -> string
+        // A distinct node: a table for one variable, otherwise as a table block.
+        auto distinct_factor(int node) const -> Factor
         {
             auto & n = statement.nodes.at(node);
-            auto list = [&](const vector<int> & items, auto && f) {
-                string s;
-                for (auto & i : items)
-                    s += (s.empty() ? "" : " ") + f(i);
-                return s;
+            if (1 == n.variables.size()) {
+                Factor result{Factor::Kind::Table, n.variables, {}};
+                for (auto & v : n.values)
+                    result.rows.push_back({v});
+                return result;
+            }
+            return Factor{n.values.size() == n.variables.size() ? Factor::Kind::Permutation : Factor::Kind::Distinct, n.variables, {n.values}};
+        }
+
+        // "{u v} = {3 4}", "{u v} distinct in {3 4 5}", or "(u v) in {(3 4) (4 7)}", without
+        // the inner brackets for one variable.
+        auto factor_text(const Factor & factor) const -> string
+        {
+            if (Factor::Kind::Table != factor.kind)
+                return "{" + join(factor.variables, names.variable, " ") + (Factor::Kind::Permutation == factor.kind ? "} = {" : "} distinct in {") + join(factor.rows.front(), names.value, " ") + "}";
+
+            auto tuple = [&](const vector<int> & items, auto && f) {
+                return 1 == items.size() ? join(items, f, " ") : "(" + join(items, f, " ") + ")";
             };
-            if (1 == n.variables.size())
-                return names.variable(n.variables.front()) + " in {" + list(n.values, names.value) + "}";
-            return "{" + list(n.variables, names.variable) + (n.values.size() == n.variables.size() ? "} = {" : "} distinct in {") + list(n.values, names.value) + "}";
+            string text = tuple(factor.variables, names.variable) + " in {";
+            for (unsigned r = 0; r < factor.rows.size(); ++r)
+                text += (0 == r ? "" : " ") + tuple(factor.rows[r], names.value);
+            return text + "}";
         }
 
         // A node's alternatives, with what every one of them assigns alike taken out.
@@ -266,12 +292,12 @@ namespace
             return result;
         }
 
-        // A table as a product: its fixed values, blocks for the rest and its distinct nodes,
-        // each with its first variable, and its names, with how many objects it has.
+        // A table as a product: its fixed values, blocks for the rest, its distinct nodes, and
+        // its names, with how many objects it has.
         struct Product
         {
             vector<pair<int, int>> fixed;
-            vector<pair<int, string>> blocks, distincts;
+            vector<Factor> blocks, distincts;
             vector<int> names;
             loooong objects{1};
         };
@@ -285,11 +311,11 @@ namespace
                 else
                     free.push_back(i);
             for (auto & block : factor_table(table.rows, free))
-                product.blocks.emplace_back(table.variables[block.front()], block_text(table, block));
+                product.blocks.push_back(block_factor(table, block));
 
             product.objects *= loooong{(unsigned long)table.rows.size()};
             for (auto & d : table.distincts) {
-                product.distincts.emplace_back(statement.nodes.at(d).variables.front(), distinct_text(d));
+                product.distincts.push_back(distinct_factor(d));
                 product.objects *= count(d);
             }
             for (auto & n : table.names)
@@ -309,8 +335,10 @@ namespace
             Product product;
             add_to_product(product, table);
             std::sort(product.fixed.begin(), product.fixed.end());
-            std::sort(product.blocks.begin(), product.blocks.end());
-            std::sort(product.distincts.begin(), product.distincts.end());
+            // no two factors have a variable in common
+            auto by_first_variable = [](const Factor & a, const Factor & b) { return a.variables.front() < b.variables.front(); };
+            std::sort(product.blocks.begin(), product.blocks.end(), by_first_variable);
+            std::sort(product.distincts.begin(), product.distincts.end(), by_first_variable);
             return product;
         }
 
@@ -328,10 +356,10 @@ namespace
             vector<string> parts;
             if (! product.fixed.empty())
                 parts.push_back(fixed_text(product.fixed));
-            for (auto & [_, text] : product.blocks)
-                parts.push_back(text);
-            for (auto & [_, text] : product.distincts)
-                parts.push_back(text);
+            for (auto & f : product.blocks)
+                parts.push_back(factor_text(f));
+            for (auto & f : product.distincts)
+                parts.push_back(factor_text(f));
             for (auto & n : product.names)
                 parts.push_back(name(n));
             if (parts.empty())
@@ -383,10 +411,10 @@ namespace
             out << result << '\n';
         }
 
-        auto write_definition(ostream & out, int node, deque<int> & queue, vector<bool> & queued) const -> void
+        // A definition's products, putting any names in them that are not yet queued on the
+        // queue to be defined.
+        auto products_of(const Definition & definition, deque<int> & queue, vector<bool> & queued) const -> vector<Product>
         {
-            auto definition = define(node);
-            auto & common = definition.common;
             vector<Product> products;
             for (auto & table : definition.tables) {
                 products.push_back(product_of(table));
@@ -396,6 +424,14 @@ namespace
                         queue.push_back(n);
                     }
             }
+            return products;
+        }
+
+        auto write_definition(ostream & out, int node, deque<int> & queue, vector<bool> & queued) const -> void
+        {
+            auto definition = define(node);
+            auto & common = definition.common;
+            auto products = products_of(definition, queue, queued);
 
             ostringstream head_stream;
             head_stream << name(node) << " [" << count(node) << "] = ";
@@ -411,70 +447,261 @@ namespace
                 write_wrapped(out, "  | " + product_text(product), 0, "        ");
         }
     };
+
+    // Text for LaTeX, with the characters that are special to it escaped.
+    auto latex_escape(const string & s) -> string
+    {
+        string result;
+        for (char c : s)
+            switch (c) {
+            case '\\': result += "\\textbackslash{}"; break;
+            case '^': result += "\\textasciicircum{}"; break;
+            case '~': result += "\\textasciitilde{}"; break;
+            case '<': result += "\\textless{}"; break;
+            case '>': result += "\\textgreater{}"; break;
+            case '|': result += "\\textbar{}"; break;
+            case '"': result += "\\char34{}"; break;
+            case '{':
+            case '}':
+            case '$':
+            case '&':
+            case '#':
+            case '%':
+            case '_':
+                result += '\\';
+                result += c;
+                break;
+            default: result += c;
+            }
+        return result;
+    }
+
+    // A vertex name in maths: a single letter is a variable, and a number is a number, but
+    // anything else would be set as a product of its letters, so it is text.
+    auto latex_name(const string & s) -> string
+    {
+        auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
+        auto is_letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+        if ((1 == s.size() && is_letter(s[0])) || (! s.empty() && std::all_of(s.begin(), s.end(), is_digit)))
+            return s;
+        return "\\textrm{" + latex_escape(s) + "}";
+    }
+
+    // Everything about how it looks is in these, and a document can define any of them first
+    // to change it. TeX breaks the lines, so that it fits whatever width it is put in.
+    const char * const latex_macros = R"(% how far in the names being defined, the factors, and what continues a line go
+\providecommand{\CSheadwidth}{3em}
+\providecommand{\CSfactorindent}{1.2em}
+\providecommand{\CScontinueindent}{2em}
+% a definition's name, what goes before its alternatives, and what marks each one
+\providecommand{\CSname}[1]{S_{#1}}
+\providecommand{\CSroot}{S}
+\providecommand{\CSoneof}{\textrm{disjoint union of}}
+\providecommand{\CSalternative}{\bullet}
+% between factors, between assignments or members of a set, and between members of a tuple
+\providecommand{\CStimes}{\times}
+\providecommand{\CScomma}{,\allowbreak\,}
+\providecommand{\CSspace}{\;}
+\providecommand{\CSmapsto}{{\mapsto}}
+\providecommand{\CSdistinctin}{\mathrel{\textrm{distinct in}}}
+% one line: {its indent}{what goes in the indent}{its contents}{its count}
+\providecommand{\CSline}[4]{{\par\noindent
+    \dimen0=#1\relax \dimen2=\dimen0 \advance\dimen2 by \CScontinueindent\relax
+    \hangindent=\dimen2 \hangafter=1 \rightskip=0pt plus 1fil \parfillskip=0pt
+    \relpenalty=10000 \binoppenalty=10000
+    \hbox to \dimen0{\hss$#2$\hskip0.3em}$#3$\hfill\hbox{$#4$}\par}}
+\providecommand{\CSdefine}[3]{\CSline{\CSheadwidth}{#1 =}{#2}{#3}}
+\providecommand{\CSor}[2]{\CSline{\CSheadwidth}{\CSalternative}{#1}{#2}}
+\providecommand{\CSfactor}[1]{\CSline{\dimexpr\CSheadwidth+\CSfactorindent\relax}{\CStimes}{#1}{}}
+)";
+
+    struct LatexRenderer : Renderer
+    {
+        // names are numbered in the order they are first mentioned
+        vector<int> number;
+        int next_number = 1;
+
+        explicit LatexRenderer(Renderer && r) :
+            Renderer(std::move(r)),
+            number(statement.nodes.size(), 0)
+        {
+        }
+
+        auto latex_node(int node) -> string
+        {
+            if (node == statement.root)
+                return "\\CSroot";
+            if (0 == number[node])
+                number[node] = next_number++;
+            return "\\CSname{" + to_string(number[node]) + "}";
+        }
+
+        auto latex_fixed(const vector<pair<int, int>> & fixed) const -> string
+        {
+            string result;
+            for (auto & [u, t] : fixed)
+                result += (result.empty() ? "" : "\\CScomma ") + latex_name(names.variable(u)) + "\\CSmapsto " + latex_name(names.value(t));
+            return result;
+        }
+
+        auto latex_factor(const Factor & factor) const -> string
+        {
+            auto variable = [&](int u) { return latex_name(names.variable(u)); };
+            auto value = [&](int t) { return latex_name(names.value(t)); };
+            if (Factor::Kind::Table != factor.kind)
+                return "\\{" + join(factor.variables, variable, "\\CScomma ") + (Factor::Kind::Permutation == factor.kind ? "\\} = \\{" : "\\} \\CSdistinctin \\{") + join(factor.rows.front(), value, "\\CScomma ") + "\\}";
+
+            auto tuple = [&](const vector<int> & items, auto && f) {
+                return 1 == items.size() ? f(items.front()) : "(" + join(items, f, "\\CSspace ") + ")";
+            };
+            string text = tuple(factor.variables, variable) + " \\in \\{";
+            for (unsigned r = 0; r < factor.rows.size(); ++r)
+                text += (0 == r ? "" : "\\CScomma ") + tuple(factor.rows[r], value);
+            return text + "\\}";
+        }
+
+        // A product's lines: its fixed values and its other factors have a line each, and its
+        // names go at the end of the last of them.
+        auto latex_lines(const vector<pair<int, int>> & common, const Product & product) -> vector<string>
+        {
+            vector<string> lines;
+            auto fixed = common;
+            fixed.insert(fixed.end(), product.fixed.begin(), product.fixed.end());
+            std::sort(fixed.begin(), fixed.end());
+            if (! fixed.empty())
+                lines.push_back(latex_fixed(fixed));
+            for (auto & f : product.blocks)
+                lines.push_back(latex_factor(f));
+            for (auto & f : product.distincts)
+                lines.push_back(latex_factor(f));
+            for (auto & n : product.names)
+                if (lines.empty())
+                    lines.push_back(latex_node(n));
+                else
+                    lines.back() += " \\allowbreak\\CStimes " + latex_node(n);
+            if (lines.empty())
+                lines.push_back("()");
+            return lines;
+        }
+
+        auto write_latex_definition(ostream & out, int node, deque<int> & queue, vector<bool> & queued) -> void
+        {
+            auto definition = define(node);
+            auto products = products_of(definition, queue, queued);
+            auto factors = [&](const vector<string> & lines) {
+                for (unsigned i = 1; i < lines.size(); ++i)
+                    out << "\\CSfactor{" << lines[i] << "}\n";
+            };
+
+            out << "\\CSdefine{" << latex_node(node) << "}{";
+            if (1 == products.size()) {
+                auto lines = latex_lines(definition.common, products.front());
+                out << lines.front() << "}{" << count(node) << "}\n";
+                factors(lines);
+                return;
+            }
+
+            // what every alternative assigns alike is written once, in front
+            out << (definition.common.empty() ? "" : latex_fixed(definition.common) + " \\allowbreak\\CStimes ") << "\\CSoneof}{" << count(node) << "}\n";
+            for (auto & product : products) {
+                auto lines = latex_lines({}, product);
+                out << "\\CSor{" << lines.front() << "}{" << product.objects << "}\n";
+                factors(lines);
+            }
+        }
+    };
+
+    // Decides which nodes are named.
+    auto make_renderer(const CountingStatement & statement, const CountingStatementNames & names) -> Renderer
+    {
+        auto & nodes = statement.nodes;
+        auto n = nodes.size();
+
+        // Only what the root reaches is rendered. Children have smaller ids than their parents.
+        vector<bool> reached(n, false);
+        vector<unsigned> parents(n, 0);
+        reached.at(statement.root) = true;
+        for (int i = statement.root; i >= 0; --i)
+            if (reached[i])
+                for (auto & c : nodes[i].children) {
+                    reached[c] = true;
+                    ++parents[c];
+                }
+
+        // A node with more than one object gets a name if it is shared, or if it is multiplied
+        // by another child of an and with more than one object. A node with one object is a
+        // single assignment, and a distinct node is a single set, and both are always written
+        // out.
+        Renderer renderer{statement, names, vector<bool>(n, false), vector<bool>(n, false)};
+        loooong one{1};
+        vector<bool> multiplied(n, false);
+        for (unsigned i = 0; i < n; ++i) {
+            if (! reached[i] || nodes[i].kind != CountingNodeKind::And)
+                continue;
+            unsigned many = 0;
+            for (auto & c : nodes[i].children)
+                if (one < nodes[c].count && nodes[c].kind != CountingNodeKind::Distinct)
+                    ++many;
+            if (many >= 2)
+                for (auto & c : nodes[i].children)
+                    if (one < nodes[c].count && nodes[c].kind != CountingNodeKind::Distinct)
+                        renderer.named[c] = multiplied[c] = true;
+        }
+        for (unsigned i = 0; i < n; ++i)
+            if (reached[i] && one < nodes[i].count && parents[i] >= 2 && nodes[i].kind != CountingNodeKind::Distinct)
+                renderer.named[i] = true;
+        renderer.named.at(statement.root) = true;
+
+        // The alternatives of a table are written together, so a node can be shared between them
+        // and still only be mentioned once. If it has a name only for being shared, and is
+        // itself one table, it goes in place of the mention.
+        vector<unsigned> mentions(n, 0);
+        for (unsigned i = 0; i < n; ++i)
+            if (renderer.named[i]) {
+                auto tables = renderer.define(i).tables;
+                renderer.in_place[i] = 1 == tables.size() && ! multiplied[i] && int(i) != statement.root;
+                for (auto & table : tables)
+                    for (auto & name : table.names)
+                        ++mentions[name];
+            }
+        for (unsigned i = 0; i < n; ++i)
+            if (mentions[i] >= 2)
+                renderer.in_place[i] = false;
+
+        return renderer;
+    }
+
+    // Writes the definitions of the root, and then of every name, in the order they are first
+    // mentioned.
+    auto write_definitions(const CountingStatement & statement, const std::function<void(int, deque<int> &, vector<bool> &)> & write) -> void
+    {
+        deque<int> queue{statement.root};
+        vector<bool> queued(statement.nodes.size(), false);
+        queued.at(statement.root) = true;
+        while (! queue.empty()) {
+            auto node = queue.front();
+            queue.pop_front();
+            write(node, queue, queued);
+        }
+    }
 }
 
 auto gss::render_counting_statement(ostream & out, const CountingStatement & statement, const CountingStatementNames & names) -> void
 {
-    auto & nodes = statement.nodes;
-    auto n = nodes.size();
-
-    // Only what the root reaches is rendered. Children have smaller ids than their parents.
-    vector<bool> reached(n, false);
-    vector<unsigned> parents(n, 0);
-    reached.at(statement.root) = true;
-    for (int i = statement.root; i >= 0; --i)
-        if (reached[i])
-            for (auto & c : nodes[i].children) {
-                reached[c] = true;
-                ++parents[c];
-            }
-
-    // A node with more than one object gets a name if it is shared, or if it is multiplied
-    // by another child of an and with more than one object. A node with one object is a
-    // single assignment, and a distinct node is a single set, and both are always written
-    // out.
-    Renderer renderer{statement, names, vector<bool>(n, false), vector<bool>(n, false)};
-    loooong one{1};
-    vector<bool> multiplied(n, false);
-    for (unsigned i = 0; i < n; ++i) {
-        if (! reached[i] || nodes[i].kind != CountingNodeKind::And)
-            continue;
-        unsigned many = 0;
-        for (auto & c : nodes[i].children)
-            if (one < nodes[c].count && nodes[c].kind != CountingNodeKind::Distinct)
-                ++many;
-        if (many >= 2)
-            for (auto & c : nodes[i].children)
-                if (one < nodes[c].count && nodes[c].kind != CountingNodeKind::Distinct)
-                    renderer.named[c] = multiplied[c] = true;
-    }
-    for (unsigned i = 0; i < n; ++i)
-        if (reached[i] && one < nodes[i].count && parents[i] >= 2 && nodes[i].kind != CountingNodeKind::Distinct)
-            renderer.named[i] = true;
-    renderer.named.at(statement.root) = true;
-
-    // The alternatives of a table are written together, so a node can be shared between them
-    // and still only be mentioned once. If it has a name only for being shared, and is
-    // itself one table, it goes in place of the mention.
-    vector<unsigned> mentions(n, 0);
-    for (unsigned i = 0; i < n; ++i)
-        if (renderer.named[i]) {
-            auto tables = renderer.define(i).tables;
-            renderer.in_place[i] = 1 == tables.size() && ! multiplied[i] && int(i) != statement.root;
-            for (auto & table : tables)
-                for (auto & name : table.names)
-                    ++mentions[name];
-        }
-    for (unsigned i = 0; i < n; ++i)
-        if (mentions[i] >= 2)
-            renderer.in_place[i] = false;
-
-    deque<int> queue{statement.root};
-    vector<bool> queued(n, false);
-    queued.at(statement.root) = true;
-    while (! queue.empty()) {
-        auto node = queue.front();
-        queue.pop_front();
+    auto renderer = make_renderer(statement, names);
+    write_definitions(statement, [&](int node, deque<int> & queue, vector<bool> & queued) {
         renderer.write_definition(out, node, queue, queued);
-    }
+    });
+}
+
+auto gss::render_counting_statement_latex(ostream & out, const CountingStatement & statement, const CountingStatementNames & names) -> void
+{
+    LatexRenderer renderer{make_renderer(statement, names)};
+    out << "% Written by count_statement --latex. Needs no packages.\n"
+        << "\\begingroup\n"
+        << latex_macros;
+    write_definitions(statement, [&](int node, deque<int> & queue, vector<bool> & queued) {
+        renderer.write_latex_definition(out, node, queue, queued);
+    });
+    out << "\\endgroup\n";
 }

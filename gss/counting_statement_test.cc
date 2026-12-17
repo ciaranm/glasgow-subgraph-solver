@@ -377,6 +377,45 @@ TEST_CASE("rendering a distinct node writes it in place")
                        "  | (2->0) * {0 1} = {1 2}  [2]\n");
 }
 
+namespace
+{
+    // The definitions in a statement written as LaTeX, without the macros before them.
+    auto latex_definitions(const CountingStatement & s, const CountingStatementNames & names = {}) -> string
+    {
+        stringstream out;
+        render_counting_statement_latex(out, s, names);
+        auto text = out.str();
+        const string end = "\\endgroup\n";
+        auto start = text.find("\n\\CSdefine{");
+        REQUIRE(start != string::npos);
+        REQUIRE(text.ends_with(end));
+        return text.substr(start + 1, text.size() - end.size() - start - 1);
+    }
+}
+
+TEST_CASE("rendering a statement as LaTeX numbers names in the order they are mentioned")
+{
+    CHECK(latex_definitions(read(edge_and_vertex)) == R"(\CSdefine{\CSroot}{\CSoneof}{6}
+\CSor{\CSname{1} \allowbreak\CStimes \CSname{2}}{4}
+\CSor{0\CSmapsto 2\CScomma 1\CSmapsto 3}{2}
+\CSfactor{2 \in \{0\CScomma 1\}}
+\CSdefine{\CSname{1}}{\{0\CScomma 1\} = \{0\CScomma 1\}}{2}
+\CSdefine{\CSname{2}}{2 \in \{2\CScomma 3\}}{2}
+)");
+}
+
+TEST_CASE("rendering a distinct node as LaTeX writes it in place, and escapes names")
+{
+    auto s = read(statement("4 4 4",
+        "(0 6 distinct (0 1) (0 1 2)) (1 1 cube (2 3)) (2 6 and 0 1)", "2"));
+    CountingStatementNames names;
+    names.variable = [](int u) { return vector<string>{"A", "a_1", "50%"}.at(u); };
+    names.value = [](int t) { return vector<string>{"0", "x\\y", "{z}", "12"}.at(t); };
+    CHECK(latex_definitions(s, names) == R"(\CSdefine{\CSroot}{\textrm{50\%}\CSmapsto 12}{6}
+\CSfactor{\{A\CScomma \textrm{a\_1}\} \CSdistinctin \{0\CScomma \textrm{x\textbackslash{}y}\CScomma \textrm{\{z\}}\}}
+)");
+}
+
 TEST_CASE("a statement goes to its file as it is written, except for what may be taken back")
 {
     // A statement can be far larger than memory, so only the text of an attempt at a split

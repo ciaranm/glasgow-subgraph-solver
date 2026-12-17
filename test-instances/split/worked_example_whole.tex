@@ -1,0 +1,38 @@
+% Written by count_statement --latex. Needs no packages.
+\begingroup
+% how far in the names being defined, the factors, and what continues a line go
+\providecommand{\CSheadwidth}{3em}
+\providecommand{\CSfactorindent}{1.2em}
+\providecommand{\CScontinueindent}{2em}
+% a definition's name, what goes before its alternatives, and what marks each one
+\providecommand{\CSname}[1]{S_{#1}}
+\providecommand{\CSroot}{S}
+\providecommand{\CSoneof}{\textrm{disjoint union of}}
+\providecommand{\CSalternative}{\bullet}
+% between factors, between assignments or members of a set, and between members of a tuple
+\providecommand{\CStimes}{\times}
+\providecommand{\CScomma}{,\allowbreak\,}
+\providecommand{\CSspace}{\;}
+\providecommand{\CSmapsto}{{\mapsto}}
+\providecommand{\CSdistinctin}{\mathrel{\textrm{distinct in}}}
+% one line: {its indent}{what goes in the indent}{its contents}{its count}
+\providecommand{\CSline}[4]{{\par\noindent
+    \dimen0=#1\relax \dimen2=\dimen0 \advance\dimen2 by \CScontinueindent\relax
+    \hangindent=\dimen2 \hangafter=1 \rightskip=0pt plus 1fil \parfillskip=0pt
+    \relpenalty=10000 \binoppenalty=10000
+    \hbox to \dimen0{\hss$#2$\hskip0.3em}$#3$\hfill\hbox{$#4$}\par}}
+\providecommand{\CSdefine}[3]{\CSline{\CSheadwidth}{#1 =}{#2}{#3}}
+\providecommand{\CSor}[2]{\CSline{\CSheadwidth}{\CSalternative}{#1}{#2}}
+\providecommand{\CSfactor}[1]{\CSline{\dimexpr\CSheadwidth+\CSfactorindent\relax}{\CStimes}{#1}{}}
+\CSdefine{\CSroot}{\{G\CScomma H\} = \{1\CScomma 4\} \allowbreak\CStimes \CSname{1}}{56}
+\CSdefine{\CSname{1}}{\CSoneof}{28}
+\CSor{C\CSmapsto 8\CScomma D\CSmapsto 3\CScomma U\CSmapsto 2\CScomma V\CSmapsto 17}{4}
+\CSfactor{\{A\CScomma B\} = \{9\CScomma 10\}}
+\CSfactor{(W\CSspace X\CSspace Y\CSspace Z) \in \{(13\CSspace 14\CSspace 15\CSspace 16)\CScomma (16\CSspace 15\CSspace 14\CSspace 13)\}}
+\CSor{D\CSmapsto 2\CScomma U\CSmapsto 3\CScomma V\CSmapsto 14}{8}
+\CSfactor{(A\CSspace B\CSspace C) \in \{(5\CSspace 6\CSspace 7)\CScomma (5\CSspace 7\CSspace 6)\CScomma (6\CSspace 5\CSspace 7)\CScomma (7\CSspace 5\CSspace 6)\}}
+\CSfactor{(W\CSspace X\CSspace Y\CSspace Z) \in \{(13\CSspace 17\CSspace 16\CSspace 15)\CScomma (15\CSspace 16\CSspace 17\CSspace 13)\}}
+\CSor{D\CSmapsto 2\CScomma U\CSmapsto 3}{16}
+\CSfactor{(A\CSspace B\CSspace C) \in \{(5\CSspace 6\CSspace 7)\CScomma (5\CSspace 7\CSspace 6)\CScomma (6\CSspace 5\CSspace 7)\CScomma (7\CSspace 5\CSspace 6)\}}
+\CSfactor{(V\CSspace W\CSspace X\CSspace Y\CSspace Z) \in \{(8\CSspace 12\CSspace 11\CSspace 10\CSspace 9)\CScomma (8\CSspace 9\CSspace 10\CSspace 11\CSspace 12)\CScomma (12\CSspace 8\CSspace 9\CSspace 10\CSspace 11)\CScomma (12\CSspace 11\CSspace 10\CSspace 9\CSspace 8)\}}
+\endgroup

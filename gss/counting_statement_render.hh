@@ -37,6 +37,12 @@ namespace gss
     /// place. A shared node that is one table itself, and would only be mentioned once, is
     /// written in place of its name.
     auto render_counting_statement(std::ostream &, const CountingStatement &, const CountingStatementNames & = {}) -> void;
+
+    /// The same definitions as render_counting_statement(), as LaTeX to \input in a document.
+    /// Names are numbered in the order they are mentioned, rather than by node. The macros
+    /// it starts with say how everything looks, and a document can define any of them
+    /// beforehand to change it.
+    auto render_counting_statement_latex(std::ostream &, const CountingStatement &, const CountingStatementNames & = {}) -> void;
 }
 
 #endif
