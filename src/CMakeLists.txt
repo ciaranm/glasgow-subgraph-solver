@@ -31,6 +31,13 @@ add_test(NAME split_worked_example
         $<TARGET_FILE:glasgow_subgraph_solver> $<TARGET_FILE:count_statement>
         ${CMAKE_CURRENT_BINARY_DIR}/split_worked_example)
 
+# Splitting at its edges: no pattern vertices, no solutions, and what is refused. Needs no
+# external tools.
+add_test(NAME split_boundaries
+    COMMAND ${CMAKE_SOURCE_DIR}/test-instances/split_boundaries.bash
+        $<TARGET_FILE:glasgow_subgraph_solver> $<TARGET_FILE:count_statement>
+        ${CMAKE_CURRENT_BINARY_DIR}/split_boundaries)
+
 # The JSON format over the real corpus: convert each instance, check the solver gets
 # the same answer through JSON as through the original format, and check the writer's
 # output is a fixed point. Needs no external tools, so it runs in every lane.

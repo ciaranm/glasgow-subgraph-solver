@@ -319,6 +319,20 @@ TEST_CASE("random instances: solver enumeration matches the brute-force oracle")
     }
 }
 
+TEST_CASE("splitting into components refuses a limit of zero, and a statement on its own")
+{
+    InputGraph pattern{2, false, false}, target{3, false, false};
+    auto params = make_params(Injectivity::NonInjective, false);
+    params.count_solutions = true;
+    params.split_components = 1;
+    CHECK(solve_homomorphism_problem(pattern, target, params).solution_count == 9);
+    params.split_components = 0;
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
+    params.split_components = std::nullopt;
+    params.split_statement = "unused.stmt";
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
+}
+
 // Splitting into components must not change the count. The oracle above can only afford
 // patterns too small to split much, so this compares against plain counting -- which the
 // oracle does check -- on sparser and larger patterns, where the unassigned vertices fall
