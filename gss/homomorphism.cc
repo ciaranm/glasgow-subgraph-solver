@@ -9,6 +9,7 @@
 #include <gss/innards/homomorphism_traits.hh>
 #include <gss/innards/proof.hh>
 #include <gss/innards/solve_state.hh>
+#include <gss/innards/split_proof.hh>
 #include <gss/innards/thread_utils.hh>
 
 #include <algorithm>
@@ -97,6 +98,11 @@ namespace
     {
         using HomomorphismSolver::HomomorphismSolver;
 
+        // With a counting statement: the statement to build as the search goes, and once
+        // the search has found solutions, its root.
+        SplitProof * split_proof = nullptr;
+        optional<int> statement_root;
+
         auto solve() -> HomomorphismResult
         {
             HomomorphismResult result;
@@ -125,6 +131,8 @@ namespace
 
             HomomorphismSearcher searcher(
                 model, params, [](const HomomorphismAssignments &) -> bool { return true; }, proof, state.watches);
+            if (split_proof)
+                searcher.set_split_proof(split_proof);
 
             // Staging: Stage 1 searches under a small fixed backtrack-budget schedule; at its
             // first restart we build the supplemental graphs (deriving them at the level-0
@@ -177,13 +185,25 @@ namespace
                         break;
 
                     case SearchResult::SatisfiableButKeepGoing:
-                        result.complete = true;
-                        done = true;
-                        break;
-
                     case SearchResult::Unsatisfiable:
                         result.complete = true;
                         done = true;
+                        // the statement's root: what root propagation fixed, and the node
+                        // the search derived that everything else lies in
+                        if (split_proof && ! searcher.statement_entries().empty()) {
+                            vector<pair<int, int>> fixed;
+                            for (auto & a : assignments.values)
+                                fixed.emplace_back(a.assignment.pattern_vertex, a.assignment.target_vertex);
+                            auto below = searcher.statement_entries().front().second;
+                            // (with nothing below, what was fixed is the whole solution,
+                            // which is the empty one if the pattern has no vertices)
+                            if (-1 == below)
+                                statement_root = split_proof->cube(fixed);
+                            else if (fixed.empty())
+                                statement_root = below;
+                            else
+                                statement_root = split_proof->conjunction({split_proof->cube(fixed), below});
+                        }
                         break;
 
                     case SearchResult::Aborted:
@@ -502,6 +522,7 @@ namespace
         const HomomorphismParams & params;
         const shared_ptr<Proof> & proof;
         HomomorphismProofs * hom_proofs = nullptr;
+        SplitProof * split_proof = nullptr;
         SolveState state;
         HomomorphismResult result;
     };
@@ -774,10 +795,19 @@ namespace
                 return StepOutcome::Concluded;
             }
 
+            // With a counting statement, the search writes it and proves the count by it,
+            // instead of logging each solution.
+            auto * const split_proof = ctx.split_proof;
+            if (split_proof)
+                split_proof->begin();
+
             HomomorphismResult result;
+            optional<int> statement_root;
             if (1 == params.n_threads) {
                 SequentialSolver solver(ctx.state, params, proof);
+                solver.split_proof = split_proof;
                 result = solver.solve();
+                statement_root = solver.statement_root;
             }
             else {
                 if (! params.restarts_schedule->might_restart())
@@ -788,7 +818,19 @@ namespace
                 result = solver.solve();
             }
 
-            if (proof) {
+            if (split_proof) {
+                if (statement_root) {
+                    split_proof->finish(*statement_root);
+                    result.extra_stats.emplace_back("split_statement_file = " + *params.split_statement);
+                }
+                else if (proof) {
+                    if (result.complete)
+                        proof->finish_enumeration_proof(0, true);
+                    else
+                        proof->finish_unknown_proof();
+                }
+            }
+            else if (proof) {
                 if (params.count_solutions)
                     // counting / enumeration: a complete search yields ENUMERATION_COMPLETE,
                     // otherwise (timeout or solution limit) ENUMERATION_PARTIAL
@@ -833,6 +875,31 @@ auto gss::solve_homomorphism_problem(
         vertex_from_user(target, t, "target");
     }
 
+    // Splitting into components counts each component's solutions without visiting the
+    // combinations, so it needs everything that relates two components to be a constraint it
+    // knows how to combine: that two images differ, and nothing else. Local injectivity
+    // would fit that too, but it is refused because its proofs are not written.
+    if (params.split_statement && ! params.split_components)
+        throw UnsupportedConfiguration{"A counting statement needs splitting into components"};
+    if (params.split_components) {
+        if (0 == *params.split_components)
+            throw UnsupportedConfiguration{"Splitting into components needs a limit of at least 1, since every split has at least one possible footprint"};
+        if (! params.count_solutions)
+            throw UnsupportedConfiguration{"Splitting into components needs --count-solutions"};
+        if (params.enumerate_callback)
+            throw UnsupportedConfiguration{"Splitting into components counts solutions without visiting them, so it cannot print them or stop at a limit"};
+        if (params.proof_options && ! params.split_statement)
+            throw UnsupportedConfiguration{"Proof logging with splitting into components needs a counting statement"};
+        if (params.injectivity == Injectivity::LocallyInjective)
+            throw UnsupportedConfiguration{"Splitting into components cannot be used with local injectivity"};
+        if (params.induced)
+            throw UnsupportedConfiguration{"Splitting into components cannot be used with induced mappings"};
+        if (1 != params.n_threads || params.staged || params.restarts_schedule->might_restart())
+            throw UnsupportedConfiguration{"Splitting into components needs a sequential search without restarts, use --restarts none and no --staged"};
+        if (! params.pattern_less_constraints.empty() || ! params.target_occur_less_constraints.empty())
+            throw UnsupportedConfiguration{"Splitting into components cannot be used with less-constraints"};
+    }
+
     // start by setting up proof logging, if necessary
     shared_ptr<Proof> proof;
     if (params.proof_options) {
@@ -858,7 +925,14 @@ auto gss::solve_homomorphism_problem(
     // The solve runs as a pipeline of steps over a shared context, in registration
     // order, stopping at the first step that concludes the problem; the search is the
     // terminal step (see dev_docs/preprocessor-refactor.md).
-    SolveContext ctx{pattern, target, params, proof, hom_proofs.get(), {}, {}};
+    // The counting statement's file is opened before any step can conclude, so that however
+    // this ends, unless the statement is finished, no file is left: neither part of this
+    // one, nor one from an earlier run that could be mistaken for it.
+    unique_ptr<SplitProof> split_proof;
+    if (params.split_statement)
+        split_proof = make_unique<SplitProof>(proof, hom_proofs.get(), pattern.size(), target.size(), *params.split_statement);
+
+    SolveContext ctx{pattern, target, params, proof, hom_proofs.get(), split_proof.get(), {}, {}};
 
     vector<unique_ptr<SolveStep>> steps;
     steps.push_back(make_unique<EmitProofModelStep>()); // emit the OPB model

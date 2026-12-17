@@ -21,6 +21,23 @@ target_link_libraries(convert_to_lad PRIVATE cxxopts)
 add_executable(convert_to_json convert_to_json.cc)
 target_link_libraries(convert_to_json PRIVATE cxxopts)
 
+add_executable(count_statement count_statement.cc)
+target_link_libraries(count_statement PRIVATE cxxopts)
+
+# The worked example in dev_docs/split-counting.md: its count, and its statement as rendered
+# there. Needs no external tools.
+add_test(NAME split_worked_example
+    COMMAND ${CMAKE_SOURCE_DIR}/test-instances/split_worked_example.bash
+        $<TARGET_FILE:glasgow_subgraph_solver> $<TARGET_FILE:count_statement>
+        ${CMAKE_CURRENT_BINARY_DIR}/split_worked_example)
+
+# Splitting at its edges: no pattern vertices, no solutions, and what is refused. Needs no
+# external tools.
+add_test(NAME split_boundaries
+    COMMAND ${CMAKE_SOURCE_DIR}/test-instances/split_boundaries.bash
+        $<TARGET_FILE:glasgow_subgraph_solver> $<TARGET_FILE:count_statement>
+        ${CMAKE_CURRENT_BINARY_DIR}/split_boundaries)
+
 # The JSON format over the real corpus: convert each instance, check the solver gets
 # the same answer through JSON as through the original format, and check the writer's
 # output is a fixed point. Needs no external tools, so it runs in every lane.
@@ -195,12 +212,19 @@ if(VERIPB_EXECUTABLE)
         ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
     # dom/wdeg branching and value saving change only the search order, so the same
     # derivations must verify whatever order they arrive in: a refutation with restarts
-    # (restart nogoods feed the weights) and a count without.
+    # (restart nogoods feed the weights) and a count without. Both are on by default when
+    # deciding (value saving is off by default when counting), so these spell them out, and
+    # the dom tests keep the older smallest-domain-first ordering covered.
     gss_add_proof_test(proof_domwdeg_value_saving_unsat ${SUB} --restarts luby --luby-constant 2
         --variable-ordering domwdeg --value-saving --format csv
         ${GSS_INSTANCES}/restarts_unsat_pattern.csv ${GSS_INSTANCES}/restarts_unsat_target.csv)
     gss_add_proof_test(proof_domwdeg_value_saving_count ${SUB} --restarts none
         --variable-ordering domwdeg --value-saving --count-solutions ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
+    gss_add_proof_test(proof_dom_unsat ${SUB} --restarts luby --luby-constant 2
+        --variable-ordering dom --no-value-saving --format csv
+        ${GSS_INSTANCES}/restarts_unsat_pattern.csv ${GSS_INSTANCES}/restarts_unsat_target.csv)
+    gss_add_proof_test(proof_dom_count ${SUB} --variable-ordering dom --count-solutions
+        ${GSS_INSTANCES}/trident.csv ${GSS_INSTANCES}/longtrident.csv)
 
     # The branching lists change only the search order too.
     gss_add_proof_test(proof_branching_lists ${SUB} --count-solutions
@@ -277,6 +301,14 @@ if(VERIPB_EXECUTABLE)
         ${GSS_INSTANCES}/small ${GSS_INSTANCES}/large)
     gss_add_proof_test(proof_mcs_clique glasgow_common_subgraph_solver --clique
         ${GSS_INSTANCES}/small ${GSS_INSTANCES}/large)
+
+    # Counting by splitting into components inside the search, with a statement and its
+    # proof (dev_docs/split-counting.md): counts, statements and proofs on random sparse
+    # patterns, two fixed instances that need the footprint lemmas, and the worked example.
+    add_test(NAME split_proof_sweep
+        COMMAND ${CMAKE_SOURCE_DIR}/test-instances/split_proof_sweep.bash
+            $<TARGET_FILE:glasgow_subgraph_solver> ${VERIPB_EXECUTABLE}
+            $<TARGET_FILE:count_statement> ${CMAKE_CURRENT_BINARY_DIR}/split_proof_sweep)
 
     # Randomised proof sweep: generate random instances and check the proof verifies
     # on each, across decision/induced/counting combinations. Catches proof-logging

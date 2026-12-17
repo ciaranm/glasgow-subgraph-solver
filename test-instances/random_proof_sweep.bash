@@ -67,6 +67,9 @@ for loops in "" "--loops 0.3"; do
         # The --cliques arms drive the hom-clique colour bound, including colour classes of a
         # single target vertex (#143), and --cliques-on-supplementals its supplemental-graph form.
         #
+        # The other arms use the default search (dom/wdeg, with value saving when deciding);
+        # the --variable-ordering dom arms keep the older smallest-domain-first ordering covered.
+        #
         # The --assume arms assert one or two assignments, different ones for each seed, some of
         # which no solution has; the one with a second value for the same vertex contradicts
         # itself for most seeds. VeriPB says that such a conclusion is under assertions.
@@ -77,6 +80,7 @@ for loops in "" "--loops 0.3"; do
                 "--noninjective" "--noninjective --count-solutions" \
                 "--cliques" "--cliques --induced --count-solutions" "--cliques --cliques-on-supplementals" \
                 "--cliques --locally-injective --count-solutions" "--cliques --noninjective --count-solutions" \
+                "--variable-ordering dom --no-value-saving" "--variable-ordering dom --count-solutions" \
                 "${assume1}" "${assume1} --count-solutions" "${assume2} --count-solutions" \
                 "${assume1} --induced --count-solutions" "${assume2} --distance3 --cliques --count-solutions" \
                 "${assume1} --locally-injective --count-solutions" "${assume2} --noninjective --count-solutions" \
@@ -126,12 +130,14 @@ for loops in "" "--loops 0.3"; do
         # that conclude in Stage 1 exercise the no-supplemental, smaller-proof path. The
         # transition is a restart, so the counting arms check that an enumeration proof
         # survives one, as do the arms that count under a restart schedule: a restart after
-        # every backtrack (geometric 1 x 1) or Luby with unit 1, mostly mid-enumeration.
+        # every backtrack (geometric 1 x 1) or Luby with unit 1, mostly mid-enumeration, the
+        # latter also with value saving (off by default when counting).
         for opts in "--staged" "${assume1} --staged" "${assume1} --staged --count-solutions" \
                 "${assume1} --count-solutions --restarts geometric --geometric-constant 1 --geometric-multiplier 1" \
                 "--induced --staged" "--staged --count-solutions" "--induced --staged --count-solutions" \
                 "--count-solutions --restarts geometric --geometric-constant 1 --geometric-multiplier 1" \
-                "--induced --count-solutions --restarts luby --luby-constant 1"; do
+                "--induced --count-solutions --restarts luby --luby-constant 1" \
+                "--count-solutions --restarts luby --luby-constant 1 --value-saving"; do
             checked=$((checked + 1))
             proof="${workdir}/rps_proof_${seed}_${checked}"
             expected="VERIFIED"; [[ "${opts}" == *--assume* ]] && expected="UNDER ASSERTIONS"

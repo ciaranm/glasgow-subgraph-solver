@@ -75,8 +75,9 @@ auto main(int argc, char * argv[]) -> int
             ("restart-minimum", "Specify a minimum number of backtracks before a timed restart can trigger", cxxopts::value<int>()) //
             ("luby-constant", "Specify the starting constant / multiplier for Luby restarts", cxxopts::value<int>()) //
             ("value-ordering", "Specify value-ordering heuristic (biased / degree / antidegree / random / none)", cxxopts::value<string>()) //
-            ("variable-ordering", "Specify variable-ordering heuristic (dom / domwdeg)", cxxopts::value<string>()) //
-            ("value-saving", "Try first the value from the largest consistent partial assignment seen so far") //
+            ("variable-ordering", "Specify variable-ordering heuristic (domwdeg (default) / dom)", cxxopts::value<string>()) //
+            ("value-saving", "Try first the value from the largest consistent partial assignment seen so far (default, except when counting)") //
+            ("no-value-saving", "Do not use value saving") //
             ("branch-first-on", "Branch on these pattern vertices first, in this order, in the form p,q,r", cxxopts::value<vector<string>>(branch_first_on)) //
             ("branch-assigning-first", "When branching, try assigning these target vertices first, in this order, in the form t,u,v", cxxopts::value<vector<string>>(branch_assigning_first)) //
             ("staged", "Staged preprocessing: cheap filtering first, build supplemental graphs only if a first bounded search round does not solve it (sequential only)");
@@ -114,6 +115,9 @@ auto main(int argc, char * argv[]) -> int
             ("k4", "Use 4-clique filtering (experimental)") //
             ("n-exact-path-graphs", "Specify number of exact path graphs", cxxopts::value<int>()) //
             ("decomposition", "Use decomposition") //
+            ("split-components", "When counting, count each component of the unassigned pattern vertices on its own wherever the clash set, the target vertices that two components could both use, allows at most this many footprints", cxxopts::value<unsigned long long>()) //
+            ("split-cache-limit", "With --split-components, empty the caches of split results when they reach about this many bytes", cxxopts::value<unsigned long long>()) //
+            ("split-statement", "With --split-components, write a counting statement to this file, a compressed form of the solutions that count_statement can render, and with --prove, prove the count by it (see dev_docs/counting-statements.md)", cxxopts::value<string>()) //
             ("cliques", "Use clique size constraints") //
             ("cliques-on-supplementals", "Use clique size constraints on supplemental graphs too") //
             ("shape", "Specify an extra shape graph, as a CSV file with one vertex labelled from and one labelled to, and any other labels on the rest (slow, experimental, injective only)", cxxopts::value<std::vector<std::string>>(shapes)) //
@@ -213,6 +217,10 @@ auto main(int argc, char * argv[]) -> int
                 params.restarts_schedule = make_unique<LubyRestartsSchedule>(LubyRestartsSchedule::default_multiplier);
         }
 
+        // dom/wdeg is the default variable ordering in every mode. Value saving is on by default
+        // for decision problems, and off when counting: counting uses no restarts by default, so
+        // it only reorders values within a search that visits them all anyway.
+        params.variable_ordering_heuristic = VariableOrdering::DomWdeg;
         if (options_vars.count("variable-ordering")) {
             string variable_ordering_heuristic = options_vars["variable-ordering"].as<string>();
             if (variable_ordering_heuristic == "dom")
@@ -225,7 +233,11 @@ auto main(int argc, char * argv[]) -> int
             }
         }
 
-        params.value_saving = options_vars.count("value-saving");
+        if (options_vars.count("value-saving") && options_vars.count("no-value-saving")) {
+            cerr << "Cannot specify both --value-saving and --no-value-saving" << endl;
+            return EXIT_FAILURE;
+        }
+        params.value_saving = options_vars.count("value-saving") || (! options_vars.count("no-value-saving") && ! params.count_solutions);
         params.branch_first_on = branch_first_on;
         params.branch_assigning_first = branch_assigning_first;
 
@@ -399,6 +411,30 @@ auto main(int argc, char * argv[]) -> int
 
         if (was_given_target_automorphism_group)
             cout << "target_automorphism_group_size = " << target_automorphism_group_size << endl;
+
+        if (options_vars.count("split-components")) {
+            if (options_vars.count("decomposition")) {
+                cerr << "--split-components cannot be used with --decomposition" << endl;
+                return EXIT_FAILURE;
+            }
+            params.split_components = options_vars["split-components"].as<unsigned long long>();
+        }
+
+        if (options_vars.count("split-cache-limit")) {
+            if (! options_vars.count("split-components")) {
+                cerr << "--split-cache-limit needs --split-components" << endl;
+                return EXIT_FAILURE;
+            }
+            params.split_cache_limit = options_vars["split-cache-limit"].as<unsigned long long>();
+        }
+
+        if (options_vars.count("split-statement")) {
+            if (! options_vars.count("split-components")) {
+                cerr << "--split-statement needs --split-components" << endl;
+                return EXIT_FAILURE;
+            }
+            params.split_statement = options_vars["split-statement"].as<string>();
+        }
 
         auto result = options_vars.count("decomposition") ? solve_sip_by_decomposition(pattern, target, params) : solve_homomorphism_problem(pattern, target, params);
 
