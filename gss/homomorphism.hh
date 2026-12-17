@@ -150,7 +150,7 @@ namespace gss
         /// results may hold before they are emptied. Emptying them costs only time.
         unsigned long long split_cache_limit = 1ull << 30;
 
-        /// With split_components, also try splits over its threshold, and abandon one for an
+        /// With split_components, which it needs, also try splits over its threshold, and abandon one for an
         /// ordinary search node if the tables it builds, with those of any splits inside it,
         /// hold more than this many entries between them.
         std::optional<unsigned long long> split_table_limit;

@@ -979,7 +979,6 @@ auto HomomorphismSearcher::worth_splitting(const Domains & domains) -> optional<
         }
     }
 
-    //
     // With a limit on the tables' sizes, a split with more than that is tried anyway, unless
     // one was abandoned above here and this one is not much smaller.
     const double log_threshold = std::log2(double(*params.split_components));
@@ -1784,8 +1783,9 @@ auto HomomorphismSearcher::split_into_components(
         _work_limit = std::min(_work_limit, double(work_before) + waste_allowed - double(_wasted_work));
     }
 
-    // Any split can be abandoned inside an attempt, since it is under the attempt's limits.
-    const bool could_be_abandoned = _table_limit != std::numeric_limits<unsigned long long>::max();
+    // Any split can be abandoned inside an attempt, since it is under the attempt's limits. The
+    // one that every attempt has is on its work: a large enough table limit is none at all.
+    const bool could_be_abandoned = _work_limit != std::numeric_limits<double>::infinity();
     const auto inserted_before = _split_caches->inserted.size();
     const auto clears_before = _split_caches->clears;
     if (could_be_abandoned) {

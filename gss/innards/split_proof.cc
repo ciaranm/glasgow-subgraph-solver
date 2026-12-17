@@ -111,23 +111,51 @@ namespace
 
 namespace
 {
-    // The statement's text that has not gone to its file yet, whose end can be taken back.
-    class PendingText : public std::streambuf
+    // The statement's text on its way to its file. It goes straight there, since there can be
+    // a great deal of it, except while it is held, when its end can still be taken back.
+    class StatementText : public std::streambuf
     {
+    private:
+        std::ostream & _file;
+        bool _holding = false;
+
     public:
-        string text;
+        string held;
+
+        explicit StatementText(std::ostream & file) :
+            _file(file)
+        {
+        }
+
+        auto hold() -> void
+        {
+            _holding = true;
+        }
+
+        auto release() -> void
+        {
+            _file << held;
+            held = string{};
+            _holding = false;
+        }
 
     protected:
         auto overflow(int_type c) -> int_type override
         {
-            if (! traits_type::eq_int_type(c, traits_type::eof()))
-                text.push_back(traits_type::to_char_type(c));
+            if (! traits_type::eq_int_type(c, traits_type::eof())) {
+                auto as_char = traits_type::to_char_type(c);
+                xsputn(&as_char, 1);
+            }
             return traits_type::not_eof(c);
         }
 
         auto xsputn(const char * s, std::streamsize n) -> std::streamsize override
         {
-            text.append(s, n);
+            // if this fails, the file's stream remembers, and finish() looks
+            if (_holding)
+                held.append(s, n);
+            else
+                _file.write(s, n);
             return n;
         }
     };
@@ -141,8 +169,8 @@ struct SplitProof::Imp
     std::string statement_file;
     std::ofstream statement_stream;
     bool finished = false;
-    PendingText pending_text;
-    std::ostream pending_stream{&pending_text};
+    StatementText statement_text{statement_stream};
+    std::ostream writer_stream{&statement_text};
     optional<CountingStatementWriter> writer;
 
     // While something tentative is under way, how to take back each thing done since, the
@@ -194,11 +222,6 @@ struct SplitProof::Imp
             proof->emit_proof_directive("del id " + to_string(forward) + " : " + name + " -> 0 ;");
     }
 
-    auto write_pending_text() -> void
-    {
-        statement_stream << pending_text.text;
-        pending_text.text.clear();
-    }
     // the two halves of each copy y_p_t <-> x_p_t, and the at-most-one rows over y
     vector<vector<long>> y_implies_x, x_implies_y;
     vector<long> y_at_most_one;
@@ -363,7 +386,7 @@ SplitProof::SplitProof(const shared_ptr<Proof> & proof, HomomorphismProofs * hom
     if (! _imp->statement_stream)
         throw ProofError{"Error writing counting statement to '" + statement_file + "'"};
     _imp->statement.domain_sizes.assign(pattern_size, target_size);
-    _imp->writer.emplace(_imp->pending_stream, _imp->statement.domain_sizes);
+    _imp->writer.emplace(_imp->writer_stream, _imp->statement.domain_sizes);
     // Without a proof, the statement is only written, as a compressed form of the solutions.
     if (! _imp->proof)
         return;
@@ -617,9 +640,8 @@ auto SplitProof::forget(const vector<long> & lines) -> void
 
 auto SplitProof::start_tentative() -> void
 {
-    if (_imp->tentative.empty())
-        _imp->write_pending_text();
-    _imp->tentative.push_back(Imp::Tentative{_imp->undo.size(), _imp->pending_text.text.size(), _imp->writer->number_of_nodes()});
+    _imp->statement_text.hold();
+    _imp->tentative.push_back(Imp::Tentative{_imp->undo.size(), _imp->statement_text.held.size(), _imp->writer->number_of_nodes()});
 }
 
 auto SplitProof::keep_tentative() -> void
@@ -628,6 +650,7 @@ auto SplitProof::keep_tentative() -> void
     if (_imp->tentative.empty()) {
         _imp->undo.clear();
         _imp->tentative_lines.clear();
+        _imp->statement_text.release();
     }
 }
 
@@ -646,8 +669,10 @@ auto SplitProof::take_back_tentative() -> void
     else
         go_back();
     _imp->writer->take_back_from(start.nodes);
-    _imp->pending_text.text.resize(start.text);
+    _imp->statement_text.held.resize(start.text);
     _imp->tentative.pop_back();
+    if (_imp->tentative.empty())
+        _imp->statement_text.release();
 }
 
 namespace
@@ -1155,8 +1180,9 @@ namespace
 auto SplitProof::finish(int root) -> void
 {
     _imp->writer->finish(root);
-    _imp->write_pending_text();
     _imp->statement_stream.close();
+    if (! _imp->statement_stream)
+        throw ProofError{"Error writing counting statement to '" + _imp->statement_file + "'"};
     _imp->finished = true;
     if (! _imp->proof)
         return;

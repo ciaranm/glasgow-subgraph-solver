@@ -319,7 +319,7 @@ TEST_CASE("random instances: solver enumeration matches the brute-force oracle")
     }
 }
 
-TEST_CASE("splitting into components refuses a limit of zero, and a statement on its own")
+TEST_CASE("splitting into components refuses a limit of zero, and a statement or table limit on its own")
 {
     InputGraph pattern{2, false, false}, target{3, false, false};
     auto params = make_params(Injectivity::NonInjective, false);
@@ -330,6 +330,9 @@ TEST_CASE("splitting into components refuses a limit of zero, and a statement on
     CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
     params.split_components = std::nullopt;
     params.split_statement = "unused.stmt";
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
+    params.split_statement = std::nullopt;
+    params.split_table_limit = 1000;
     CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
 }
 

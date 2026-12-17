@@ -1,9 +1,12 @@
 #include <gss/counting_statement.hh>
 #include <gss/counting_statement_render.hh>
+#include <gss/innards/split_proof.hh>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <set>
 #include <sstream>
@@ -372,4 +375,54 @@ TEST_CASE("rendering a distinct node writes it in place")
     CHECK(out.str() == "root [8] = one of\n"
                        "  | (2->3) * {0 1} distinct in {0 1 2}  [6]\n"
                        "  | (2->0) * {0 1} = {1 2}  [2]\n");
+}
+
+TEST_CASE("a statement goes to its file as it is written, except for what may be taken back")
+{
+    // A statement can be far larger than memory, so only the text of an attempt at a split
+    // that is still under way may be kept.
+    const string file = "counting_statement_test_streaming.stmt";
+    auto size = [&] { return std::filesystem::file_size(file); };
+    const int n = 20000;
+    {
+        innards::SplitProof split_proof{nullptr, nullptr, 2, n, file};
+        for (int i = 0; i < n; ++i)
+            split_proof.cube({{0, i}});
+        auto before = size();
+        CHECK(before > 300'000);
+
+        // nested, the inner one kept and the outer one not, and then the other way round
+        for (bool keep_outer : {false, true}) {
+            split_proof.start_tentative();
+            split_proof.cube({{1, 0}});
+            split_proof.start_tentative();
+            for (int i = 0; i < n; ++i)
+                split_proof.cube({{1, i}});
+            CHECK(size() < before + 100'000);
+            if (keep_outer) {
+                split_proof.take_back_tentative();
+                split_proof.keep_tentative();
+            }
+            else {
+                split_proof.keep_tentative();
+                split_proof.take_back_tentative();
+            }
+        }
+
+        // one after another, as the ids are used again
+        vector<int> all;
+        for (int i = 0; i < n; ++i)
+            all.push_back(split_proof.cube({{0, i}, {1, 1}}));
+        CHECK(all.front() == n + 1);
+        CHECK(size() > before + 300'000);
+        split_proof.finish(all.front());
+    }
+
+    std::ifstream in{file};
+    auto s = read_counting_statement(in);
+    CHECK(s.nodes.size() == std::size_t(2 * n + 1));
+    CHECK(s.nodes.at(n).assignment == vector<std::pair<int, int>>{{1, 0}});
+    CHECK(s.nodes.at(s.root).count == 1);
+    in.close();
+    std::filesystem::remove(file);
 }

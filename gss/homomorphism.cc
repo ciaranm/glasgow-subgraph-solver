@@ -877,6 +877,8 @@ auto gss::solve_homomorphism_problem(
     // would fit that too, but it is refused because its proofs are not written.
     if (params.split_statement && ! params.split_components)
         throw UnsupportedConfiguration{"A counting statement needs splitting into components"};
+    if (params.split_table_limit && ! params.split_components)
+        throw UnsupportedConfiguration{"A limit on the tables of splits needs splitting into components"};
     if (params.split_components) {
         if (0 == *params.split_components)
             throw UnsupportedConfiguration{"Splitting into components needs a limit of at least 1, since every split has at least one possible footprint"};
