@@ -736,3 +736,43 @@ TEST_CASE("random instances: splitting into components with assumptions and bran
     CHECK(cut_down > 200);
     CHECK(emptied > 100);
 }
+
+// With threads, a search can also finish by restarting when nothing is left, and must then say
+// that it finished. Stopping early is different, and must not say so.
+TEST_CASE("threaded counting says whether it finished")
+{
+    mt19937 rng{0x7c0};
+    Family family{false, false, false, false};
+    for (int iter = 0; iter < 60; ++iter) {
+        auto pattern = random_graph(4, 0.5, 0.0, family, rng);
+        auto target = random_graph(6, 0.5, 0.0, family, rng);
+        auto solutions = brute_force_solutions(pattern, target, true, false, false);
+        INFO("iteration " << iter << "\n  pattern:" << describe(pattern) << "\n  target:" << describe(target));
+
+        for (bool delay : {false, true}) {
+            auto params = make_params(Injectivity::Injective, false);
+            params.count_solutions = true;
+            params.n_threads = 3;
+            params.delay_thread_creation = delay;
+            params.restarts_schedule = make_unique<LubyRestartsSchedule>(1);
+            auto finished = solve_homomorphism_problem(pattern, target, params);
+            CHECK(finished.complete);
+            CHECK(finished.solution_count == loooong{(unsigned long)solutions.size()});
+
+            params.count_solutions = false;
+            params.timeout = make_shared<Timeout>(0s);
+            auto decided = solve_homomorphism_problem(pattern, target, params);
+            CHECK(decided.complete);
+            CHECK(decided.mapping.empty() == solutions.empty());
+
+            // no thread can get past a solution that has not been counted yet
+            params.count_solutions = true;
+            params.enumerate_callback = [](const VertexToVertexMapping &) { return false; };
+            params.timeout = make_shared<Timeout>(0s);
+            if (solutions.size() > 3) {
+                auto stopped = solve_homomorphism_problem(pattern, target, params);
+                CHECK(! stopped.complete);
+            }
+        }
+    }
+}

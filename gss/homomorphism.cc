@@ -344,6 +344,9 @@ namespace
             barrier wait_for_new_nogoods_barrier{n_threads}, synced_nogoods_barrier{n_threads};
             atomic<bool> restart_synchroniser{false};
 
+            // whether any thread stopped before its search was over
+            atomic<bool> stopped_early{false};
+
             mutex duplicate_filter_set_mutex;
             unordered_set<VertexToVertexMapping, VertexToVertexMappingHash> duplicate_filter_set;
 
@@ -351,7 +354,7 @@ namespace
                 [&searchers, &common_domains, &thread_watches, &threads, &work_function,
                     &model = this->model, &params = this->params, proof = this->proof, n_threads = this->n_threads,
                     &common_result, &common_result_mutex, &by_thread_nodes, &by_thread_propagations,
-                    &wait_for_new_nogoods_barrier, &synced_nogoods_barrier, &restart_synchroniser,
+                    &wait_for_new_nogoods_barrier, &synced_nogoods_barrier, &restart_synchroniser, &stopped_early,
                     &duplicate_filter_set, &duplicate_filter_set_mutex](unsigned t) -> void {
                 // do the search
                 HomomorphismResult thread_result;
@@ -402,8 +405,14 @@ namespace
                                             d.count = d.values.count();
                                             break;
                                         }
-                                }))
+                                })) {
+                            // An empty nogood says that nothing is left. A thread that stops
+                            // posts one to stop the others too, but a restart also does, if it
+                            // comes just as the search has finished.
+                            if (! stopped_early)
+                                thread_result.complete = true;
                             break;
+                        }
 
                         if (0 == t) {
                             restart_synchroniser.store(false);
@@ -426,6 +435,8 @@ namespace
                             // as for the sequential search: when counting, the enumerate
                             // callback asked us to stop, so the search is not complete
                             thread_result.complete = ! params.count_solutions;
+                            if (! thread_result.complete)
+                                stopped_early = true;
                             params.timeout->trigger_early_abort();
                             searchers[t]->watches.post_nogood(Nogood<HomomorphismAssignment>{});
                             break;
@@ -443,6 +454,7 @@ namespace
                             break;
 
                         case SearchResult::Aborted:
+                            stopped_early = true;
                             searchers[t]->watches.post_nogood(Nogood<HomomorphismAssignment>{});
                             break;
 
