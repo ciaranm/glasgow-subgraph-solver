@@ -2,6 +2,7 @@
 #include <gss/configuration.hh>
 #include <gss/innards/clique_size_constraints.hh>
 #include <gss/innards/filter_activations.hh>
+#include <gss/innards/graph_traits.hh>
 #include <gss/innards/homomorphism_model.hh>
 #include <gss/innards/homomorphism_proofs.hh>
 #include <gss/innards/homomorphism_traits.hh>
@@ -242,19 +243,19 @@ HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph
         });
     }
 
-    auto decode = [&](const InputGraph & g, string_view s) -> int {
-        auto n = g.vertex_from_name(s);
-        if (! n)
-            throw UnsupportedConfiguration{"No vertex named '" + string{s} + "'"};
-        return *n;
-    };
+    for (auto & p : _imp->params.branch_first_on)
+        branch_first_on.push_back(vertex_from_user(pattern, p, "pattern"));
+    for (auto & t : _imp->params.branch_assigning_first)
+        branch_assigning_first.push_back(vertex_from_user(target, t, "target"));
+    for (auto & [p, t] : _imp->params.assumptions)
+        assumptions.emplace_back(vertex_from_user(pattern, p, "pattern"), vertex_from_user(target, t, "target"));
 
     // pattern less than constraints
     if (! _imp->params.pattern_less_constraints.empty()) {
         _imp->has_less_thans = true;
         list<pair<unsigned, unsigned>> pattern_less_thans_in_wrong_order;
         for (auto & [a, b] : _imp->params.pattern_less_constraints) {
-            auto a_decoded = decode(pattern, a), b_decoded = decode(pattern, b);
+            auto a_decoded = vertex_from_user(pattern, a, "pattern"), b_decoded = vertex_from_user(pattern, b, "pattern");
             pattern_less_thans_in_wrong_order.emplace_back(a_decoded, b_decoded);
         }
 
@@ -284,7 +285,7 @@ HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph
         _imp->has_occur_less_thans = true;
         list<pair<unsigned, unsigned>> target_occur_less_thans_in_wrong_order;
         for (auto & [a, b] : _imp->params.target_occur_less_constraints) {
-            auto a_decoded = decode(target, a), b_decoded = decode(target, b);
+            auto a_decoded = vertex_from_user(target, a, "target"), b_decoded = vertex_from_user(target, b, "target");
             target_occur_less_thans_in_wrong_order.emplace_back(a_decoded, b_decoded);
         }
 
@@ -552,6 +553,11 @@ auto HomomorphismModel::initialise_domains(vector<HomomorphismDomain> & domains,
         }
     }
 
+    // After the filters, not before: the proof of an NDS elimination cites the degree
+    // eliminations, so those have to have been made as if nothing were assumed.
+    if (! _apply_assumptions(domains))
+        return false;
+
     // quick sanity check that we have enough values
     if (is_nonshrinking(_imp->params)) {
         SVOBitset domains_union{target_size, 0};
@@ -576,6 +582,27 @@ auto HomomorphismModel::initialise_domains(vector<HomomorphismDomain> & domains,
         d.count = d.values.count();
         if (0 == d.count && _imp->proof) {
             _imp->proofs->initial_domain_is_empty(d.v, "post-initialisation stage");
+            return false;
+        }
+    }
+
+    return true;
+}
+
+auto HomomorphismModel::_apply_assumptions(vector<HomomorphismDomain> & domains) const -> bool
+{
+    // There is nothing to derive in a proof: each assumption is an assertion that its
+    // assignment is made, and the at-most-one-value constraint propagates the rest away.
+    for (auto & [p, t] : assumptions) {
+        auto & d = domains.at(p);
+        bool possible = d.values.test(t);
+        d.values.reset();
+        if (possible)
+            d.values.set(t);
+        d.count = possible ? 1 : 0;
+        if (! possible) {
+            if (_imp->proof)
+                _imp->proofs->initial_domain_is_empty(p, "assumptions stage");
             return false;
         }
     }

@@ -600,8 +600,8 @@ namespace
 
             // Not for induced: mapping every pattern vertex onto one self-looped target vertex
             // sends each pattern non-edge to that loop -- an edge -- which an induced mapping
-            // forbids.
-            if (! ((params.injectivity == Injectivity::NonInjective) && ! params.induced && ! pattern.has_vertex_labels() && ! pattern.has_edge_labels() && target.loopy() && ! params.count_solutions && ! params.enumerate_callback))
+            // forbids. Not with assumptions either, which may send a vertex somewhere else.
+            if (! ((params.injectivity == Injectivity::NonInjective) && ! params.induced && ! pattern.has_vertex_labels() && ! pattern.has_edge_labels() && target.loopy() && ! params.count_solutions && ! params.enumerate_callback && params.assumptions.empty()))
                 return StepOutcome::Continue;
 
             HomomorphismResult result;
@@ -880,6 +880,17 @@ auto gss::solve_homomorphism_problem(
     // already counted -- as long as the watch machinery is enabled under staging, see
     // might_have_watches. Under proof, the solutions Stage 1 logged stay blocked across the
     // restart; see "Conclusions" in dev_docs/proof-logging.md.)
+
+    // A vertex that does not exist is the caller's mistake whatever the instance turns out to
+    // be, so say so even where a step below would conclude before anything looked it up.
+    for (auto & p : params.branch_first_on)
+        vertex_from_user(pattern, p, "pattern");
+    for (auto & t : params.branch_assigning_first)
+        vertex_from_user(target, t, "target");
+    for (auto & [p, t] : params.assumptions) {
+        vertex_from_user(pattern, p, "pattern");
+        vertex_from_user(target, t, "target");
+    }
 
     // Splitting into components counts each component's solutions without visiting the
     // combinations, so it needs everything that relates two components to be a constraint it

@@ -66,6 +66,7 @@ auto main(int argc, char * argv[]) -> int
             ("pattern-format", "Specify input file format just for the pattern graph", cxxopts::value<string>()) //
             ("target-format", "Specify input file format just for the target graph", cxxopts::value<string>());
 
+        vector<string> branch_first_on, branch_assigning_first;
         options.add_options("Advanced search configuration options") //
             ("restarts", "Specify restart policy (luby / geometric / timed / none)", cxxopts::value<string>()) //
             ("geometric-multiplier", "Specify multiplier for geometric restarts", cxxopts::value<double>()) //
@@ -77,6 +78,8 @@ auto main(int argc, char * argv[]) -> int
             ("variable-ordering", "Specify variable-ordering heuristic (domwdeg (default) / dom)", cxxopts::value<string>()) //
             ("value-saving", "Try first the value from the largest consistent partial assignment seen so far (default, except when counting)") //
             ("no-value-saving", "Do not use value saving") //
+            ("branch-first-on", "Branch on these pattern vertices first, in this order, in the form p,q,r", cxxopts::value<vector<string>>(branch_first_on)) //
+            ("branch-assigning-first", "When branching, try assigning these target vertices first, in this order, in the form t,u,v", cxxopts::value<vector<string>>(branch_assigning_first)) //
             ("staged", "Staged preprocessing: cheap filtering first, build supplemental graphs only if a first bounded search round does not solve it (sequential only)");
 
         options.add_options("Advanced input processing options") //
@@ -95,6 +98,10 @@ auto main(int argc, char * argv[]) -> int
                 cxxopts::value<vector<string>>(pattern_less_thans))("pattern-automorphism-group-size", "Specify the size of the pattern graph automorphism group", cxxopts::value<string>()) //
             ("target-occurs-less-than", "Specify a target occurs less than constraint, in the form v<w",
                 cxxopts::value<vector<string>>(target_occur_less_thans))("target-automorphism-group-size", "Specify the size of the target graph automorphism group", cxxopts::value<string>());
+
+        vector<string> assumptions;
+        options.add_options("Assumption options") //
+            ("assume", "Only consider mappings which map pattern vertex p to target vertex t, in the form p=t (may be repeated, or p=t,q=u). Goes into a proof as an unchecked assertion", cxxopts::value<vector<string>>(assumptions));
 
         options.add_options("Proof logging options") //
             ("prove", "Write unsat proofs to this filename (suffixed with .opb and .pbp)", cxxopts::value<string>()) //
@@ -234,6 +241,8 @@ auto main(int argc, char * argv[]) -> int
             return EXIT_FAILURE;
         }
         params.value_saving = options_vars.count("value-saving") || (! options_vars.count("no-value-saving") && ! params.count_solutions);
+        params.branch_first_on = branch_first_on;
+        params.branch_assigning_first = branch_assigning_first;
 
         if (options_vars.count("value-ordering")) {
             string value_ordering_heuristic = options_vars["value-ordering"].as<string>();
@@ -308,6 +317,17 @@ auto main(int argc, char * argv[]) -> int
             }
             auto a = s.substr(0, p), b = s.substr(p + 1);
             params.target_occur_less_constraints.emplace_back(a, b);
+        }
+
+        for (auto & s : assumptions) {
+            // a name could have an = in it, and guessing which one was meant could silently
+            // assume something else
+            auto p = s.find('=');
+            if (p == string::npos || p != s.rfind('=')) {
+                cerr << "Invalid assumption '" << s << "'" << endl;
+                return EXIT_FAILURE;
+            }
+            params.assumptions.emplace_back(s.substr(0, p), s.substr(p + 1));
         }
 
 #if ! defined(__WIN32)

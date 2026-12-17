@@ -18,6 +18,9 @@
 # either one backtrack or the default. That round does not split and gives up at its first
 # solution, so it either concludes that there are none, which needs no statement, or hands over
 # to a second round that splits as usual.
+# Some of the same instances are then run again with an assumption, for which VeriPB says
+# UNDER ASSERTIONS rather than VERIFIED, and with branching lists, and with both along with
+# staging and those limits.
 # Then seven fixed instances from test-instances/split, described below.
 # The instances come from awk's random numbers, so they may differ between awk
 # implementations; every one of them is checked the same way.
@@ -87,7 +90,8 @@ check() {
     rm -f "${stmt}" "${proof}.opb" "${proof}.pbp" "${proof}.tagged.opb"
     checked=$((checked + 1))
 
-    local want got out counted verified format=lad
+    local want got out counted verified format=lad verdict=VERIFIED
+    [[ " $* " == *" --assume "* ]] && verdict="UNDER ASSERTIONS"
     [[ "${pat}" == *.csv ]] && format=csv
     want=$("${solver}" --format "${format}" --count-solutions "$@" "${pat}" "${tgt}" | grep '^solution_count')
     out=$("${solver}" --format "${format}" --count-solutions --no-clique-detection "$@" --split-components "${bound}" ${limits[@]+"${limits[@]}"} --split-statement "${stmt}" \
@@ -113,13 +117,13 @@ check() {
             return
         fi
         verified=$("${veripb}" --force-checked-deletion "${proof}.opb" "${proof}.pbp" "${proof}.tagged.opb" 2>&1 | grep '^s ')
-        if ! echo "${verified}" | grep -q '^s VERIFIED OUTPUT EQUIENUMERABLE'; then
+        if ! echo "${verified}" | grep -q "^s ${verdict} OUTPUT EQUIENUMERABLE"; then
             echo "${tag}: the proof does not verify as equienumerable with the tagged formula"
             fails=$((fails + 1))
         fi
     else
         verified=$("${veripb}" --force-checked-deletion "${proof}.opb" "${proof}.pbp" 2>&1 | grep '^s ')
-        if ! echo "${verified}" | grep -q '^s VERIFIED COMPLETE ENUMERATION OF 0 SOLUTIONS'; then
+        if ! echo "${verified}" | grep -q "^s ${verdict} COMPLETE ENUMERATION OF 0 SOLUTIONS"; then
             echo "${tag}: no statement, but the proof does not conclude that there are no solutions"
             fails=$((fails + 1))
         fi
@@ -150,6 +154,30 @@ for seed in $(seq 1 150); do
     check "${tag}_staged" "${pat}" "${tgt}" "${bounds[$((seed % 4))]}" ${injectivity[@]+"${injectivity[@]}"} --staged ${first_round[@]+"${first_round[@]}"}
 done
 limits=()
+
+# An assumption, which some instances have no solutions under, and lists which change where
+# the search goes, so which splits it finds, both outside and inside components.
+for seed in $(seq 1 60); do
+    tag="sps_${seed}"
+    options=(); [ $((seed % 3)) -eq 1 ] && options=(--noninjective)
+    assume=(--assume "$((seed % 4))=$((seed % 5))")
+    lists=(--branch-first-on 3,1 --branch-assigning-first 4,2)
+    for arm in assume lists both everything; do
+        case "${arm}" in
+            assume) extra=("${assume[@]}") ;;
+            lists) extra=("${lists[@]}") ;;
+            both) extra=("${assume[@]}" "${lists[@]}") ;;
+            everything)
+                extra=("${assume[@]}" "${lists[@]}" --staged --staged-first-round-backtracks 1)
+                limits=(--split-table-limit "${table_limits[$((seed % 5))]}" --split-pair-limit "${pair_limits[$((seed % 7 % 2))]}"
+                    --split-waste-percent "${wastes[$((seed % 11 % 3))]}")
+                ;;
+        esac
+        check "${tag}_${arm}" "${workdir}/${tag}_pattern.lad" "${workdir}/${tag}_target.lad" \
+            "${bounds[$((seed % 4))]}" ${options[@]+"${options[@]}"} "${extra[@]}"
+        limits=()
+    done
+done
 
 # Fixed instances, from a larger random search, where a split's combining step rejects a
 # pair of entries that are both disjunctions. Unit propagation cannot see from either

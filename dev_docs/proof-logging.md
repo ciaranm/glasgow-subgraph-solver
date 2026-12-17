@@ -96,6 +96,24 @@ adjacent to itself that is a legitimate induced non-edge, so the model has to ke
 
 [issue #56]: https://github.com/ciaranm/glasgow-subgraph-solver/issues/56
 
+Assumptions (`--assume p=t`) are unchecked assertions, using VeriPB's `a` rule, and are the first thing
+in the proof:
+
+```
+% assuming G maps to 1
+a 1 xG_1 >= 1 ;
+```
+
+They are deliberately not in the OPB file, which stays a faithful encoding of the two graphs, and they
+make VeriPB begin its verdict with `s UNDER ASSERTIONS` in place of `s VERIFIED`, along with a warning.
+That is the honest description of the result: "no mapping" or "28 solutions" holds only if the
+assumptions do, and someone reading the proof can see exactly which they were. No other line is needed
+for them, because the at-most-one-value constraint propagates the vertex's other values away.
+(`--shape` also writes assertions, so under both options a verdict depends on more than the assumptions.)
+The kernel format has no assertions, so an assumed proof cannot go through the CakePB pipeline below:
+VeriPB will elaborate it, with a warning, and `cake_pb_iso` then rejects it. `--branch-first-on` and
+`--branch-assigning-first` only change the order of the search, and need nothing in the proof.
+
 A minimal worked example:
 
 ```shell session

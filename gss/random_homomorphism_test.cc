@@ -5,12 +5,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <map>
 #include <memory>
 #include <random>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gss;
@@ -327,6 +329,185 @@ TEST_CASE("random instances: solver enumeration matches the brute-force oracle")
     }
 }
 
+namespace
+{
+    // Options that change how the answer is found, and must never change what it is. Drawn at
+    // random, because the point is what they do in company with the assumptions and the
+    // branching lists, which the option sweep does not know about.
+    auto randomise_search(HomomorphismParams & params, mt19937 & rng) -> string
+    {
+        string s;
+        auto flag = [&](const string & name) {
+            bool result = rng() % 2;
+            if (result)
+                s += " " + name;
+            return result;
+        };
+
+        params.no_supplementals = flag("no_supplementals");
+        params.no_nds = flag("no_nds");
+        params.distance3 = flag("distance3");
+        params.k4 = flag("k4");
+        params.clique_size_constraints = flag("cliques");
+        params.clique_size_constraints_on_supplementals = flag("cliques_on_supplementals");
+        params.clique_detection = flag("clique_detection");
+        params.value_saving = flag("value_saving");
+        params.variable_ordering_heuristic = flag("domwdeg") ? VariableOrdering::DomWdeg : VariableOrdering::Dom;
+        params.staged = flag("staged");
+        params.staged_first_round_backtracks = 1;
+        if (flag("restarts"))
+            params.restarts_schedule = make_unique<GeometricRestartsSchedule>(1.0, 1.0);
+        else
+            params.restarts_schedule = make_unique<NoRestartsSchedule>();
+        return s;
+    }
+
+    auto random_vertices(const InputGraph & g, int how_many, mt19937 & rng) -> vector<string>
+    {
+        vector<string> result;
+        for (int i = 0; i < how_many; ++i)
+            result.push_back(g.vertex_name(int(rng() % g.size())));
+        return result;
+    }
+}
+
+TEST_CASE("random instances: assumptions and branching lists match the brute-force oracle")
+{
+    mt19937 rng{0xa55};
+    unsigned satisfiable = 0, cut_down = 0, emptied = 0;
+
+    for (auto & family : all_families()) {
+        for (int iter = 0; iter < 40; ++iter) {
+            int np = 1 + int(rng() % 4); // 1..4
+            int nt = 1 + int(rng() % 5); // 1..5
+            auto pattern = random_graph(np, (rng() % 100) / 100.0, 0.3, family, rng);
+            auto target = random_graph(nt, (rng() % 100) / 100.0, 0.3, family, rng);
+
+            for (auto injectivity : {Injectivity::Injective, Injectivity::LocallyInjective, Injectivity::NonInjective})
+                for (bool induced : {false, true}) {
+                    auto all_solutions = brute_force_solutions(pattern, target,
+                        injectivity == Injectivity::Injective, injectivity == Injectivity::LocallyInjective, induced);
+
+                    // Up to three assumptions. Mostly taken from some solution, or nearly
+                    // every instance would have none left, but not always: they may
+                    // contradict the graphs, or injectivity, or one another, or repeat.
+                    vector<std::pair<string, string>> assumptions;
+                    string description;
+                    auto expected = all_solutions;
+                    auto guide = all_solutions.empty() ? map<int, int>{} : *next(all_solutions.begin(), rng() % all_solutions.size());
+                    for (unsigned i = 0, i_end = rng() % 4; i < i_end; ++i) {
+                        int p = int(rng() % np);
+                        int t = (guide.empty() || 0 == rng() % 6) ? int(rng() % nt) : guide.at(p);
+                        assumptions.emplace_back(pattern.vertex_name(p), target.vertex_name(t));
+                        description += " " + to_string(p) + "=" + to_string(t);
+                        erase_if(expected, [&](const auto & m) { return m.at(p) != t; });
+                    }
+
+                    satisfiable += ! expected.empty();
+                    cut_down += ! expected.empty() && expected.size() < all_solutions.size();
+                    emptied += expected.empty() && ! all_solutions.empty();
+
+                    for (bool count : {true, false}) {
+                        auto params = make_params(injectivity, induced);
+                        auto options = randomise_search(params, rng);
+                        params.assumptions = assumptions;
+                        params.branch_first_on = random_vertices(pattern, rng() % 4, rng);
+                        params.branch_assigning_first = random_vertices(target, rng() % 4, rng);
+
+                        INFO("family " << family.name() << ", iteration " << iter
+                                       << ", induced=" << induced << ", injectivity=" << int(injectivity)
+                                       << ", count=" << count << ", options" << options
+                                       << "\n  pattern:" << describe(pattern)
+                                       << "\n  target:" << describe(target)
+                                       << "\n  assumptions:" << description
+                                       << "\n  oracle=" << expected.size());
+
+                        if (count) {
+                            params.count_solutions = true;
+                            set<map<int, int>> got;
+                            params.enumerate_callback = [&](const VertexToVertexMapping & mapping) {
+                                got.insert(mapping);
+                                return true;
+                            };
+                            auto result = solve_homomorphism_problem(pattern, target, params);
+                            CHECK(got == expected);
+                            CHECK(result.solution_count == int(expected.size()));
+                            CHECK(result.complete);
+                        }
+                        else {
+                            auto result = solve_homomorphism_problem(pattern, target, params);
+                            CHECK((! result.mapping.empty()) == (! expected.empty()));
+                            CHECK((result.mapping.empty() || expected.contains(result.mapping)));
+                            CHECK(result.complete);
+                        }
+                    }
+                }
+        }
+    }
+
+    // the instances are only any good if the assumptions matter
+    CHECK(satisfiable > 500);
+    CHECK(cut_down > 500);
+    CHECK(emptied > 100);
+}
+
+TEST_CASE("random instances: solutions arrive in the order the branching lists ask for")
+{
+    // Without restarts, branching on the listed pattern vertices first and trying the listed
+    // target vertices first means that the solutions come out sorted by which listed value
+    // the first listed vertex has, then the second, and so on, with each value's solutions
+    // together. This is so even where propagation makes an assignment before it could be
+    // branched on, because then everything below agrees about it.
+    mt19937 rng{0x0de};
+    Family family{false, false, false, false};
+    unsigned interesting = 0;
+
+    for (int iter = 0; iter < 300; ++iter) {
+        auto pattern = random_graph(4, 0.5, 0.0, family, rng);
+        auto target = random_graph(6, 0.7, 0.0, family, rng);
+
+        auto params = make_params(Injectivity::Injective, false);
+        params.count_solutions = true;
+        params.value_saving = rng() % 2;
+        params.variable_ordering_heuristic = (rng() % 2) ? VariableOrdering::DomWdeg : VariableOrdering::Dom;
+        params.branch_first_on = random_vertices(pattern, 2, rng);
+        params.branch_assigning_first = random_vertices(target, 3, rng);
+
+        auto rank = [&](int t) {
+            auto & l = params.branch_assigning_first;
+            return int(find(l.begin(), l.end(), to_string(t)) - l.begin());
+        };
+
+        vector<vector<int>> values;
+        params.enumerate_callback = [&](const VertexToVertexMapping & mapping) {
+            vector<int> v;
+            for (auto & p : params.branch_first_on)
+                v.push_back(mapping.at(stoi(p)));
+            values.push_back(v);
+            return true;
+        };
+        solve_homomorphism_problem(pattern, target, params);
+
+        INFO("iteration " << iter << "\n  pattern:" << describe(pattern) << "\n  target:" << describe(target));
+        set<vector<int>> finished_with;
+        for (unsigned i = 1; i < values.size(); ++i) {
+            if (values[i] == values[i - 1])
+                continue;
+            ++interesting;
+
+            unsigned d = 0;
+            while (values[i][d] == values[i - 1][d])
+                ++d;
+            CHECK(rank(values[i - 1][d]) <= rank(values[i][d]));
+
+            finished_with.insert(values[i - 1]);
+            CHECK(! finished_with.contains(values[i]));
+        }
+    }
+
+    CHECK(interesting > 1000);
+}
+
 TEST_CASE("splitting into components refuses a limit of zero, and a statement or table limit on its own")
 {
     InputGraph pattern{2, false, false}, target{3, false, false};
@@ -482,4 +663,76 @@ TEST_CASE("random instances: splitting into components matches plain counting")
     CHECK(abandoned_for_pairs > 100);
     CHECK(known_too_large > 100);
     CHECK(abandoned_for_work > 100);
+}
+
+// Splitting with assumptions, which fix vertices before the first split, and with branching
+// lists, which also apply inside each component's search. Plain counting with assumptions is
+// what the oracle checks above.
+TEST_CASE("random instances: splitting into components with assumptions and branching lists")
+{
+    mt19937 rng{0xa5b1};
+
+    unsigned long long splits = 0, nested_splits = 0, abandoned = 0;
+    unsigned cut_down = 0, emptied = 0, staged_went_on = 0;
+    for (auto & family : all_families()) {
+        for (int iter = 0; iter < 60; ++iter) {
+            int np = 4 + int(rng() % 5); // 4..8
+            int nt = 4 + int(rng() % 4); // 4..7
+            auto pattern = random_graph(np, 0.05 + (rng() % 30) / 100.0, 0.3, family, rng);
+            auto target = random_graph(nt, 0.2 + (rng() % 80) / 100.0, 0.3, family, rng);
+
+            for (auto injectivity : {Injectivity::Injective, Injectivity::NonInjective}) {
+                auto params = make_params(injectivity, false);
+                params.count_solutions = true;
+                auto unassumed = solve_homomorphism_problem(pattern, target, params);
+
+                string description;
+                for (unsigned i = 0, i_end = rng() % 3; i < i_end; ++i) {
+                    params.assumptions.emplace_back(pattern.vertex_name(int(rng() % np)), target.vertex_name(int(rng() % nt)));
+                    description += " " + params.assumptions.back().first + "=" + params.assumptions.back().second;
+                }
+                auto plain = solve_homomorphism_problem(pattern, target, params);
+                REQUIRE(plain.complete);
+                cut_down += plain.solution_count != 0 && plain.solution_count < unassumed.solution_count;
+                emptied += plain.solution_count == 0 && unassumed.solution_count != 0;
+
+                params.branch_first_on = random_vertices(pattern, rng() % 4, rng);
+                params.branch_assigning_first = random_vertices(target, rng() % 4, rng);
+                params.staged_first_round_backtracks = 1;
+                for (auto [threshold, tables, staged] : {
+                         std::tuple{1ull, std::optional<unsigned long long>{}, false},
+                         std::tuple{64ull, std::optional<unsigned long long>{}, false},
+                         std::tuple{~0ull, std::optional<unsigned long long>{}, false},
+                         std::tuple{~0ull, std::optional<unsigned long long>{}, true},
+                         std::tuple{1ull, std::optional{5ull}, false},
+                         std::tuple{16ull, std::optional{1ull}, true}}) {
+                    INFO("family " << family.name() << ", iteration " << iter
+                                   << ", injectivity=" << int(injectivity) << ", threshold=" << threshold
+                                   << ", table limit=" << (tables ? to_string(*tables) : "none") << ", staged=" << staged
+                                   << "\n  pattern:" << describe(pattern)
+                                   << "\n  target:" << describe(target)
+                                   << "\n  assumptions:" << description
+                                   << "\n  plain=" << plain.solution_count);
+                    params.split_components = threshold;
+                    params.split_table_limit = tables;
+                    params.staged = staged;
+                    auto split = solve_homomorphism_problem(pattern, target, params);
+                    CHECK(split.solution_count == plain.solution_count);
+                    CHECK(split.complete);
+                    splits += stat(split, "splits");
+                    nested_splits += stat(split, "nested_splits");
+                    abandoned += stat(split, "split_abandoned");
+                    staged_went_on += (2 == stat(split, "staged_rounds"));
+                }
+            }
+        }
+    }
+
+    // otherwise the above has tested nothing
+    CHECK(splits > 1000);
+    CHECK(nested_splits > 100);
+    CHECK(abandoned > 500);
+    CHECK(staged_went_on > 500);
+    CHECK(cut_down > 200);
+    CHECK(emptied > 100);
 }

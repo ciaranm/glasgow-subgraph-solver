@@ -147,7 +147,7 @@ namespace gss::innards
 
         // Emit the OPB model: a set of variables per CP variable, the (local-)injectivity
         // constraints, the adjacency constraints (and, for induced, the non-adjacency
-        // constraints), the preserved set, then finalise. Operates on the raw input graphs
+        // constraints), the preserved set, then finalise, and assert any assumptions. Operates on the raw input graphs
         // (it runs before the model is built), so it is the solver's first proof step.
         auto emit_model(const InputGraph & pattern, const InputGraph & target, const HomomorphismParams & params) -> void;
 

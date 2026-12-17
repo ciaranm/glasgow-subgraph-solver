@@ -114,6 +114,9 @@ auto gss::innards::can_use_clique(const HomomorphismParams & params, bool target
     // local injectivity does force the images apart, since any two clique vertices are both
     // neighbours of a third. Only K_2 actually needs excluding, which is not worth a special
     // case.
-    return (! params.count_solutions) && params.clique_detection &&
+    //
+    // The clique solver decides for itself which target vertices to use, and which pattern
+    // vertex goes to which is only settled afterwards, so it cannot respect an assumption.
+    return (! params.count_solutions) && params.clique_detection && params.assumptions.empty() &&
         (params.injectivity == Injectivity::Injective || ! target_has_loops);
 }

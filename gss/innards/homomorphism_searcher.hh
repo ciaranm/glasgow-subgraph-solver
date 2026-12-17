@@ -126,6 +126,11 @@ namespace gss::innards
         std::vector<int> _saved_values;
         std::size_t _saved_size = 0;
 
+        // Where each pattern vertex comes in branch_first_on, and each target vertex in
+        // branch_assigning_first, or not_ranked. Empty if there is no such list.
+        static constexpr unsigned not_ranked = std::numeric_limits<unsigned>::max();
+        std::vector<unsigned> _branch_first_ranks, _assign_first_ranks;
+
         auto bump_pair_weight(unsigned v, unsigned w) -> void;
         auto bump_vertex_weight(unsigned v) -> void;
         auto note_adjacency_failure(unsigned assigned, unsigned wiped) -> void;

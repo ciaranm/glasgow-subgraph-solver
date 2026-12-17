@@ -21,6 +21,7 @@ using namespace gss::innards;
 
 using std::make_optional;
 using std::max;
+using std::min;
 using std::move;
 using std::mt19937;
 using std::nullopt;
@@ -371,6 +372,18 @@ HomomorphismSearcher::HomomorphismSearcher(const HomomorphismModel & m, const Ho
 
     if (params.value_saving)
         _saved_values.resize(model.pattern_size, -1);
+
+    auto make_ranks = [](const vector<unsigned> & order, unsigned size) {
+        vector<unsigned> ranks;
+        if (! order.empty()) {
+            ranks.resize(size, not_ranked);
+            for (unsigned i = 0; i < order.size(); ++i)
+                ranks[order[i]] = min(ranks[order[i]], i);
+        }
+        return ranks;
+    };
+    _branch_first_ranks = make_ranks(model.branch_first_on, model.pattern_size);
+    _assign_first_ranks = make_ranks(model.branch_assigning_first, model.target_size);
 }
 
 auto HomomorphismSearcher::bump_pair_weight(unsigned v, unsigned w) -> void
@@ -777,6 +790,11 @@ auto HomomorphismSearcher::restarting_search(
                 rotate(branch_v.begin(), it, it + 1);
         }
     }
+
+    if (! _assign_first_ranks.empty())
+        stable_sort(branch_v.begin(), branch_v.begin() + branch_v_end, [&](int a, int b) {
+            return _assign_first_ranks[a] < _assign_first_ranks[b];
+        });
 
     int discrepancy_count = 0;
     bool actually_hit_a_failure = false;
@@ -1972,6 +1990,17 @@ auto HomomorphismSearcher::copy_nonfixed_domains_and_make_assignment(
 auto HomomorphismSearcher::find_branch_domain(const Domains & domains) -> const HomomorphismDomain *
 {
     const HomomorphismDomain * result = nullptr;
+
+    if (! _branch_first_ranks.empty()) {
+        unsigned result_rank = not_ranked;
+        for (auto & d : domains)
+            if (! d.fixed && _branch_first_ranks[d.v] < result_rank) {
+                result = &d;
+                result_rank = _branch_first_ranks[d.v];
+            }
+        if (result)
+            return result;
+    }
 
     if (params.variable_ordering_heuristic == VariableOrdering::DomWdeg) {
         ++_current_stamp;

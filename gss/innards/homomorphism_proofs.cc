@@ -1,4 +1,5 @@
 #include <gss/clique.hh>
+#include <gss/innards/graph_traits.hh>
 #include <gss/innards/homomorphism_proofs.hh>
 
 #include <algorithm>
@@ -946,6 +947,15 @@ auto HomomorphismProofs::emit_model(const InputGraph & pattern, const InputGraph
 
     // output the model file
     _proof->finalise_model();
+
+    // Assumptions go into the proof, not the model: the model is still the problem we were
+    // asked about, and VeriPB reports that a conclusion was reached under assertions. They come
+    // before anything else, so that everything derived may use them.
+    for (auto & [p_name, t_name] : params.assumptions) {
+        auto p = vertex_from_user(pattern, p_name, "pattern"), t = vertex_from_user(target, t_name, "target");
+        _proof->emit_proof_directive("% assuming " + _pattern_names[p] + " maps to " + _target_names[t]);
+        _proof->emit_proof_line("a 1 x" + _proof->variable_name(p, t) + " >= 1 ;");
+    }
 }
 
 auto HomomorphismProofs::derive_loop_fixed_adjacencies() -> void

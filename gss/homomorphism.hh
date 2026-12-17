@@ -15,6 +15,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace gss
 {
@@ -54,6 +56,16 @@ namespace gss
         /// Try first, for each variable, the value it had in the largest consistent partial
         /// assignment seen so far (Solnon, LAD2025), before the value-ordering heuristic.
         bool value_saving = false;
+
+        /// Branch on these pattern vertices (by name) before any other, in this order, whenever
+        /// they are not yet assigned. Only once they all are does the variable-ordering
+        /// heuristic get a say.
+        std::vector<std::string> branch_first_on;
+
+        /// When branching, on any pattern vertex, try these target vertices (by name) before any
+        /// other, in this order. This comes ahead of value saving and the value-ordering
+        /// heuristic, which order the rest.
+        std::vector<std::string> branch_assigning_first;
 
         /// Restarts schedule
         std::unique_ptr<RestartsSchedule> restarts_schedule;
@@ -132,6 +144,12 @@ namespace gss
 
         /// Occurs less target constraints
         std::list<std::pair<std::string, std::string>> target_occur_less_constraints;
+
+        /// Assume that each of these pattern vertices is mapped to the given target vertex (both
+        /// by name), so that everything the solver then says is about only the mappings that do
+        /// so. A proof states each one as an unchecked assertion, so its conclusion is
+        /// conditional on them too.
+        std::vector<std::pair<std::string, std::string>> assumptions;
 
         /// Optional proof options
         std::optional<ProofOptions> proof_options;

@@ -33,6 +33,9 @@ namespace gss::innards
 
         auto _check_clique_compatibility(int p, int t) const -> bool;
 
+        // Remove everything but the assumed values from each domain that has an assumption.
+        auto _apply_assumptions(std::vector<HomomorphismDomain> & domains) const -> bool;
+
     public:
         using PatternAdjacencyBitsType = uint8_t;
 
@@ -42,6 +45,10 @@ namespace gss::innards
         auto has_less_thans() const -> bool;
         auto has_occur_less_thans() const -> bool;
         std::vector<std::pair<unsigned, unsigned>> pattern_less_thans_in_convenient_order, target_occur_less_thans_in_convenient_order;
+
+        // The params of the same names, decoded.
+        std::vector<unsigned> branch_first_on, branch_assigning_first;
+        std::vector<std::pair<unsigned, unsigned>> assumptions;
 
         HomomorphismModel(const InputGraph & target, const InputGraph & pattern, const HomomorphismParams & params,
             const std::shared_ptr<Proof> & proof, HomomorphismProofs * proofs);
