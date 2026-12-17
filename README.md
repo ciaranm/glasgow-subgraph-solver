@@ -50,13 +50,27 @@ $ ./build/glasgow_subgraph_solver [ --count-solutions | --print-all-solutions ] 
 
 Note that printing all solutions can be exponentially slower than counting solutions.
 
+To print some of the solutions, chosen uniformly at random from all of them, use:
+
+```shell session
+$ ./build/glasgow_subgraph_solver --sample-solutions 10 pattern-file target-file
+```
+
+This counts every solution first, and prints nothing if it runs out of time. The ones it prints are
+all different, so if there are fewer than ten it prints every one. They are different each time,
+unless you give a `--sample-seed`: the seed that was used is printed, as `sample_seed`. If you have a
+counting statement, `count_statement --sample-solutions` picks from that without searching again.
+
+The search itself also uses random numbers, in its value-ordering heuristic. These are the same each
+time, so that the same search happens, unless you give a `--heuristic-seed`.
+
 The solver supports parallel search. Usually you should enable this, as follows:
 
 ```shell session
 $ ./build/glasgow_subgraph_solver --parallel ...
 ```
 
-Note that parallel search, in its default configuration, is non-deterministic.
+Note that parallel search, in its default configuration, is non-deterministic, whatever the seeds.
 
 Preprocessing is normally done in full before search starts. As an experimental alternative,
 staged solving does only the cheap filtering first, and builds the more expensive supplemental

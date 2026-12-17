@@ -1,3 +1,4 @@
+#include <gss/configuration.hh>
 #include <gss/homomorphism.hh>
 #include <gss/innards/proof.hh>
 #include <gss/loooong.hh>
@@ -61,6 +62,10 @@ namespace
 auto gss::solve_sip_by_decomposition(const InputGraph & pattern, const InputGraph & target,
     const HomomorphismParams & params) -> HomomorphismResult
 {
+    // where the isolated vertices went is only ever counted, so there is nothing to sample
+    if (params.sample_solutions)
+        throw UnsupportedConfiguration{"Sampling solutions cannot be used with decomposition"};
+
     set<int> isolated_pattern_vertices;
     find_removable_isolated_pattern_vertices(pattern, params, isolated_pattern_vertices);
 

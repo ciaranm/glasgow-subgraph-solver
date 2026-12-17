@@ -12,6 +12,7 @@
 #include <optional>
 #include <ranges>
 #include <set>
+#include <stdexcept>
 #include <streambuf>
 #include <tuple>
 #include <unordered_map>
@@ -167,7 +168,8 @@ struct SplitProof::Imp
     shared_ptr<Proof> proof;
     HomomorphismProofs * hom_proofs = nullptr;
     int pattern_size = 0, target_size = 0;
-    std::string statement_file;
+    optional<string> statement_file;
+    bool keep_statement = false;
     std::ofstream statement_stream;
     bool finished = false;
     StatementText statement_text{statement_stream};
@@ -228,7 +230,8 @@ struct SplitProof::Imp
     vector<long> y_at_most_one;
     int number_of_assumptions = 0;
 
-    // The statement so far, for the end of the proof, with each node's gate rows, and for
+    // The statement so far, if it is to be kept, or for the end of the proof. Its nodes'
+    // counts are only filled in at the end. For a proof, also each node's gate rows, and for
     // each or, the vertex that tells its children apart and their values there.
     CountingStatement statement;
     vector<long> forward, backward;
@@ -433,7 +436,7 @@ struct SplitProof::Imp
 };
 
 SplitProof::SplitProof(const shared_ptr<Proof> & proof, HomomorphismProofs * hom_proofs, int pattern_size, int target_size,
-    const string & statement_file, unsigned long long sharing_limit) :
+    const optional<string> & statement_file, bool keep_statement, unsigned long long sharing_limit) :
     _imp(make_unique<Imp>())
 {
     _imp->written_limit = sharing_limit;
@@ -442,14 +445,26 @@ SplitProof::SplitProof(const shared_ptr<Proof> & proof, HomomorphismProofs * hom
     _imp->pattern_size = pattern_size;
     _imp->target_size = target_size;
     _imp->statement_file = statement_file;
-    _imp->statement_stream.open(statement_file);
-    if (! _imp->statement_stream)
-        throw ProofError{"Error writing counting statement to '" + statement_file + "'"};
+    _imp->keep_statement = keep_statement;
+    if (statement_file) {
+        _imp->statement_stream.open(*statement_file);
+        if (! _imp->statement_stream)
+            throw ProofError{"Error writing counting statement to '" + *statement_file + "'"};
+    }
+    else
+        // with nowhere to put it, a stream does not turn anything into text
+        _imp->writer_stream.rdbuf(nullptr);
     _imp->statement.domain_sizes.assign(pattern_size, target_size);
     _imp->writer.emplace(_imp->writer_stream, _imp->statement.domain_sizes);
-    // Without a proof, the statement is only written, as a compressed form of the solutions.
-    if (! _imp->proof)
+    // Without a proof, the statement is only written or kept, as a compressed form of the
+    // solutions.
+    if (! _imp->proof) {
+        if (keep_statement)
+            _imp->writer->set_observer([this](int, const CountingNode & node) {
+                _imp->statement.nodes.push_back(CountingNode{node.kind, 0, node.assignment, node.children, node.variables, node.values});
+            });
         return;
+    }
     // Each node's gate is defined, both ways, into the core, while it is still fresh: VeriPB
     // checks a definition against the derived constraints too, so the rows that say what a
     // gate implies cannot wait until the search has derived things about it.
@@ -485,9 +500,9 @@ SplitProof::~SplitProof()
 {
     // an incomplete statement, or none at all because there were no solutions, is not left
     // lying around to be mistaken for a real one
-    if (! _imp->finished) {
+    if (_imp->statement_file && ! _imp->finished) {
         _imp->statement_stream.close();
-        std::remove(_imp->statement_file.c_str());
+        std::remove(_imp->statement_file->c_str());
     }
 }
 
@@ -756,6 +771,8 @@ auto SplitProof::take_back_tentative() -> void
         go_back();
     _imp->forget_written_from(start.nodes);
     _imp->writer->take_back_from(start.nodes);
+    if (_imp->keep_statement && ! _imp->proof)
+        _imp->statement.nodes.erase(_imp->statement.nodes.begin() + start.nodes, _imp->statement.nodes.end());
     _imp->statement_text.held.resize(start.text);
     _imp->tentative.pop_back();
     if (_imp->tentative.empty())
@@ -1264,13 +1281,27 @@ namespace
     };
 }
 
+auto SplitProof::statement() const -> const CountingStatement &
+{
+    if (! _imp->finished || ! _imp->keep_statement)
+        throw std::logic_error{"the counting statement was not kept"};
+    return _imp->statement;
+}
+
 auto SplitProof::finish(int root) -> void
 {
     _imp->writer->finish(root);
-    _imp->statement_stream.close();
-    if (! _imp->statement_stream)
-        throw ProofError{"Error writing counting statement to '" + _imp->statement_file + "'"};
+    if (_imp->statement_file) {
+        _imp->statement_stream.close();
+        if (! _imp->statement_stream)
+            throw ProofError{"Error writing counting statement to '" + *_imp->statement_file + "'"};
+    }
     _imp->finished = true;
+    if (_imp->keep_statement) {
+        _imp->statement.root = root;
+        for (int i = 0; i < std::ssize(_imp->statement.nodes); ++i)
+            _imp->statement.nodes[i].count = _imp->writer->count(i);
+    }
     if (! _imp->proof)
         return;
 

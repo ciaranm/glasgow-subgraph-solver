@@ -15,6 +15,7 @@ add_library(glasgow_subgraphs
         configuration.cc
         counting_statement.cc
         counting_statement_render.cc
+        counting_statement_sample.cc
         homomorphism.cc
         restarts.cc
         sip_decomposer.cc
@@ -30,6 +31,7 @@ add_library(glasgow_subgraphs
         innards/homomorphism_searcher.cc
         innards/homomorphism_traits.cc
         innards/proof.cc
+        innards/sampling.cc
         innards/supplemental_graphs.cc
         innards/svo_bitset.cc
         innards/thread_utils.cc
@@ -115,3 +117,7 @@ add_test(NAME extra_shapes_test COMMAND $<TARGET_FILE:extra_shapes_test>)
 add_executable(counting_statement_test counting_statement_test.cc)
 target_link_libraries(counting_statement_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
 add_test(NAME counting_statement_test COMMAND $<TARGET_FILE:counting_statement_test>)
+
+add_executable(sampling_test sampling_test.cc)
+target_link_libraries(sampling_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
+add_test(NAME sampling_test COMMAND $<TARGET_FILE:sampling_test>)

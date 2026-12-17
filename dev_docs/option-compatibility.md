@@ -47,6 +47,10 @@ apart matters:
 | `--split-components` with threads or restarts | …needs a sequential search without restarts |
 | `--split-components` with less-constraints | …cannot be used with less-constraints |
 | `--split-components` with `--decomposition` | `--split-components cannot be used with --decomposition` |
+| `--sample-solutions` without counting (the command line turns it on) | Sampling solutions needs `--count-solutions` |
+| `--sample-solutions` with `--solution-limit` | …needs every solution to be counted… |
+| `--sample-solutions` with `--decomposition` | Sampling solutions cannot be used with decomposition |
+| `--sample-seed` without `--sample-solutions` | `--sample-seed needs --sample-solutions` |
 | a vertex that does not exist in `--assume`, `--branch-first-on`, `--branch-assigning-first`, or a less-constraint | No vertex named … |
 
 ## What is silently disabled

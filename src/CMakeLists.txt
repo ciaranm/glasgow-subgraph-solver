@@ -44,6 +44,13 @@ add_test(NAME split_boundaries
         $<TARGET_FILE:glasgow_subgraph_solver> $<TARGET_FILE:count_statement>
         ${CMAKE_CURRENT_BINARY_DIR}/split_boundaries)
 
+# --sample-solutions, from the solver and from count_statement, and the seeds. Needs no
+# external tools.
+add_test(NAME sample_solutions
+    COMMAND ${CMAKE_SOURCE_DIR}/test-instances/sample_solutions.bash
+        $<TARGET_FILE:glasgow_subgraph_solver> $<TARGET_FILE:count_statement>
+        ${CMAKE_CURRENT_BINARY_DIR}/sample_solutions)
+
 # The JSON format over the real corpus: convert each instance, check the solver gets
 # the same answer through JSON as through the original format, and check the writer's
 # output is a fixed point. Needs no external tools, so it runs in every lane.

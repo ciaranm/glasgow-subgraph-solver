@@ -335,6 +335,27 @@ the order they are mentioned. How everything looks is in the `\CS...` macros at 
 and a document can change any of them by defining it first.
 `test-instances/split/worked_example_whole.tex` is the worked example, not pinned.
 
+### Sampling
+
+`count_statement --sample-solutions N` picks N different solutions, or all of them if there are not
+that many, uniformly at random (`gss/counting_statement_sample.hh`). Each object has a number from 0
+to the count less one, and the object with a given number can be read off in one pass down the
+statement: an `or` takes the child that the number falls in, going by their counts, and an `and` or
+a `distinct` node splits it into one digit for each child or variable. So this picks N different
+numbers, and looks those up. As with everything else here, it is objects that are picked, and only
+in a statement where each solution has one object, as in all of the solver's, is that the same as
+picking solutions.
+
+The solver's `--sample-solutions` does the same with `--split-components`, at the end of the search.
+It then needs the statement, so it builds it in memory even without `--split-statement`. The search
+is the same, but making the nodes costs time and memory, as writing a statement does. With the same
+`--sample-seed`, it gives the same sample as `count_statement` does from the file.
+
+Without splitting, every solution is visited, so the solver keeps a reservoir sample as they go by
+(Vitter, "Random Sampling with a Reservoir", 1985). That works wherever counting does, including with
+threads, restarts and staging. Either way, the sample comes in a random order, so the first few
+are a sample too, and there is none if the search does not finish.
+
 None of this needs a proof, and none of it is part of what checks a count: it reads a
 statement that has already been checked for well-formedness. The statement is written the
 same, byte for byte, with or without `--prove`. Given the search's order, it is also the same

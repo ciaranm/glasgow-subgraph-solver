@@ -1,6 +1,8 @@
 #include <gss/counting_statement.hh>
 #include <gss/counting_statement_render.hh>
+#include <gss/counting_statement_sample.hh>
 #include <gss/formats/read_file_format.hh>
+#include <gss/innards/sampling.hh>
 
 #include <fstream>
 #include <iostream>
@@ -21,7 +23,8 @@ using std::vector;
 // Reads a counting statement (dev_docs/counting-statements.md), checks that it is
 // well-formed, prints its count, and optionally writes its tagged formula, which has
 // exactly that many solutions. It can also render the statement for people to read, as a
-// compressed form of the solutions it counts (gss/counting_statement_render.hh).
+// compressed form of the solutions it counts (gss/counting_statement_render.hh), and pick
+// some of those solutions at random (gss/counting_statement_sample.hh).
 auto main(int argc, char * argv[]) -> int
 {
     try {
@@ -32,6 +35,8 @@ auto main(int argc, char * argv[]) -> int
             ("opb", "Write the tagged formula to this file", cxxopts::value<string>()) //
             ("render", "Print the statement as a compressed form of its solutions") //
             ("latex", "Write what --render would print to this file, as LaTeX", cxxopts::value<string>()) //
+            ("sample-solutions", "Print out this many different solutions, or all of them if there are not that many, chosen uniformly at random", cxxopts::value<unsigned long long>()) //
+            ("sample-seed", "With --sample-solutions, the random seed (default: a different one every time)", cxxopts::value<unsigned long long>()) //
             ("format", "With --pattern and --target, the format of the graph files, to print vertex names", cxxopts::value<string>()->default_value("auto")) //
             ("pattern", "The pattern graph, to print its vertex names", cxxopts::value<string>()) //
             ("target", "The target graph, to print its vertex names", cxxopts::value<string>());
@@ -50,6 +55,11 @@ auto main(int argc, char * argv[]) -> int
 
         if (! options_vars.count("statement-file")) {
             cout << "Usage: " << argv[0] << " [options] statement-file" << endl;
+            return EXIT_FAILURE;
+        }
+
+        if (options_vars.count("sample-seed") && ! options_vars.count("sample-solutions")) {
+            cerr << "--sample-seed needs --sample-solutions" << endl;
             return EXIT_FAILURE;
         }
 
@@ -98,6 +108,17 @@ auto main(int argc, char * argv[]) -> int
             render_counting_statement_latex(out, statement, names);
             if (! out)
                 throw CountingStatementError{"error writing " + options_vars["latex"].as<string>()};
+        }
+
+        if (options_vars.count("sample-solutions")) {
+            auto seed = options_vars.count("sample-seed") ? options_vars["sample-seed"].as<unsigned long long>() : innards::random_sampling_seed();
+            cout << "sample_seed = " << seed << endl;
+            for (auto & values : sample_counting_statement(statement, options_vars["sample-solutions"].as<unsigned long long>(), seed)) {
+                cout << "sample = ";
+                for (unsigned u = 0; u < values.size(); ++u)
+                    cout << "(" << names.variable(u) << " -> " << names.value(values[u]) << ") ";
+                cout << '\n';
+            }
         }
 
         return EXIT_SUCCESS;

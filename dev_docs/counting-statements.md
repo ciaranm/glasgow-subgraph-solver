@@ -7,7 +7,8 @@ pipeline, see [split-counting.md](split-counting.md).
 
 `glasgow_subgraph_solver --count-solutions --split-components N --split-statement FILE --prove
 P` writes one, and `count_statement FILE [--opb OUT]` reads it, checks it, prints its count,
-and writes its translation. A statement describes a pseudo-Boolean formula whose number of
+and writes its translation. (It can also render the statement and sample its objects, for which see
+[split-counting.md](split-counting.md#the-statement-as-the-solutions).) A statement describes a pseudo-Boolean formula whose number of
 solutions is cheap to compute. Two things are done with it, and one day the programs doing
 them will be formally verified:
 

@@ -102,7 +102,9 @@ statement (`counting_statement`, specified in [counting-statements.md](counting-
 and with proof logging, `innards/split_proof` writes the proof that the instance has as many
 solutions as the statement says. The `count_statement` driver reads, checks and counts a
 statement, and writes the tagged formula the proof ends against. A statement is also a
-compressed form of the solutions, which `counting_statement_render` writes for people to read.
+compressed form of the solutions, which `counting_statement_render` writes for people to read,
+and which `counting_statement_sample` picks solutions from at random. Random numbers come from two
+places, each with its own seed: the searcher's value ordering, and `innards/sampling`.
 
 ## The clique and common-subgraph solvers
 
