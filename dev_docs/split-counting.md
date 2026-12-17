@@ -167,9 +167,9 @@ unassigned vertices. It works on bare words at the graphs' real widths, since a 
 works on all of its inline words whatever its size, in a workspace kept from one node to
 the next, so that a node it refuses allocates nothing. It finds the images a partner of v
 could take without looking at pairs: they are v's domain intersected with the images some
-other component could take, which are those outside v's own component's union that some
-component could take, together with those inside it that two components could take. Only a
-split it lets through builds its components again and lists its clashing pairs.
+other component could take, which are those that at least two components could take, since
+all of v's are in its own component's union. Only a split it lets through builds its
+components again and lists its clashing pairs.
 
 On the 311 instances of the sweep in [Results](#results) that never split, search the same
 number of nodes either way, and take at least 1 s plainly, splitting costs 1.03× (p90 1.07×,
@@ -363,6 +363,7 @@ It is refused, rather than silently disabled, in these cases:
   vertices in different components could clash only if they have a common in-neighbour.
   Everything splitting does, though, is meant to be provable;
 - when not counting;
+- with S = 0, since every split has at least one possible footprint;
 - with proof logging, unless there is a counting statement to prove.
 
 See [option-compatibility.md](option-compatibility.md).
