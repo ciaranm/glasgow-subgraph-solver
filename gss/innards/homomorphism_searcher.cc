@@ -349,6 +349,7 @@ HomomorphismSearcher::HomomorphismSearcher(const HomomorphismModel & m, const Ho
     _filter_activations(m.max_graphs),
     watches(w)
 {
+    set_seed(params.heuristic_seed);
     _splitting = params.split_components.has_value();
 
     if (might_have_watches(params)) {
@@ -2552,7 +2553,7 @@ auto HomomorphismSearcher::propagate(bool initial, Domains & new_domains, Homomo
     return true;
 }
 
-auto HomomorphismSearcher::set_seed(int t) -> void
+auto HomomorphismSearcher::set_seed(unsigned seed) -> void
 {
-    global_rand.seed(t);
+    global_rand.seed(seed);
 }

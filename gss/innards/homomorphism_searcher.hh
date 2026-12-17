@@ -268,7 +268,7 @@ namespace gss::innards
             Watches<HomomorphismAssignment, HomomorphismAssignmentWatchTable> & watches);
         ~HomomorphismSearcher();
 
-        auto expand_to_full_result(const HomomorphismAssignments & assignments, VertexToVertexMapping & mapping) -> void;
+        static auto expand_to_full_result(const HomomorphismAssignments & assignments, VertexToVertexMapping & mapping) -> void;
 
         auto propagate(bool initial, Domains & new_domains, HomomorphismAssignments & assignments) -> bool;
 
@@ -286,7 +286,7 @@ namespace gss::innards
         // Append this searcher's filter-activation counts, if it was recording any.
         auto add_extra_stats(std::list<std::string> & stats) const -> void;
 
-        auto set_seed(int n) -> void;
+        auto set_seed(unsigned seed) -> void;
 
         // Build a counting statement as the search goes, and prove it, instead of logging each
         // solution. After a complete search, statement_entries() is the root's.

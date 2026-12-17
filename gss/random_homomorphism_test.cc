@@ -2,11 +2,13 @@
 #include <gss/formats/input_graph.hh>
 #include <gss/homomorphism.hh>
 #include <gss/innards/verify.hh>
+#include <gss/sip_decomposer.hh>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <random>
@@ -737,6 +739,87 @@ TEST_CASE("random instances: splitting into components with assumptions and bran
     CHECK(emptied > 100);
 }
 
+namespace
+{
+    // A sample must be of different solutions, and as many as were asked for, if there are
+    // that many. So asking for at least that many must give every solution.
+    auto check_sample(const HomomorphismResult & result, const set<map<int, int>> & solutions, unsigned long long how_many) -> void
+    {
+        CHECK(result.complete);
+        CHECK(result.solution_count == loooong{(unsigned long)solutions.size()});
+        set<map<int, int>> sample(result.sampled_solutions.begin(), result.sampled_solutions.end());
+        CHECK(sample.size() == result.sampled_solutions.size());
+        CHECK(sample.size() == std::min<unsigned long long>(how_many, solutions.size()));
+        CHECK(std::includes(solutions.begin(), solutions.end(), sample.begin(), sample.end()));
+    }
+}
+
+TEST_CASE("random instances: samples are of different solutions, and all of them if asked")
+{
+    mt19937 rng{0x5a3b};
+    unsigned some = 0, splits = 0, abandoned = 0, staged_went_on = 0;
+
+    for (auto & family : all_families())
+        for (int iter = 0; iter < 8; ++iter) {
+            int np = 1 + int(rng() % 5); // 1..5
+            int nt = 1 + int(rng() % 6); // 1..6
+            auto pattern = random_graph(np, (rng() % 60) / 100.0, 0.3, family, rng);
+            auto target = random_graph(nt, (rng() % 100) / 100.0, 0.3, family, rng);
+
+            for (auto injectivity : {Injectivity::Injective, Injectivity::LocallyInjective, Injectivity::NonInjective})
+                for (bool induced : {false, true}) {
+                    auto solutions = brute_force_solutions(pattern, target,
+                        injectivity == Injectivity::Injective, injectivity == Injectivity::LocallyInjective, induced);
+                    for (auto how_many : {0ull, 1ull, 3ull, ~0ull}) {
+                        INFO("family " << family.name() << ", iteration " << iter
+                                       << ", induced=" << induced << ", injectivity=" << int(injectivity) << ", sample of " << how_many
+                                       << "\n  pattern:" << describe(pattern)
+                                       << "\n  target:" << describe(target)
+                                       << "\n  oracle=" << solutions.size());
+                        some += how_many > 0 && how_many < solutions.size();
+
+                        auto params = make_params(injectivity, induced);
+                        params.count_solutions = true;
+                        params.sample_solutions = how_many;
+                        params.sample_seed = rng();
+                        params.heuristic_seed = rng();
+                        params.staged = rng() % 2;
+                        params.staged_first_round_backtracks = 1;
+                        if (rng() % 2)
+                            params.restarts_schedule = make_unique<GeometricRestartsSchedule>(1.0, 1.0);
+                        check_sample(solve_homomorphism_problem(pattern, target, params), solutions, how_many);
+
+                        if (induced || injectivity == Injectivity::LocallyInjective)
+                            continue;
+
+                        // now from a counting statement, with nothing taken back, and with
+                        // splits abandoned and the statement's nodes not always shared
+                        params.restarts_schedule = make_unique<NoRestartsSchedule>();
+                        for (auto [threshold, tables, cache_limit] : {
+                                 std::tuple{~0ull, std::optional<unsigned long long>{}, 1ull << 30},
+                                 std::tuple{1ull, std::optional{1ull}, 1ull << 30},
+                                 std::tuple{1ull, std::optional{3ull}, 1000ull}}) {
+                            INFO("threshold " << threshold << ", tables " << (tables ? to_string(*tables) : "none"));
+                            params.split_components = threshold;
+                            params.split_table_limit = tables;
+                            params.split_cache_limit = cache_limit;
+                            auto result = solve_homomorphism_problem(pattern, target, params);
+                            check_sample(result, solutions, how_many);
+                            splits += stat(result, "splits");
+                            abandoned += stat(result, "split_abandoned");
+                            staged_went_on += 2 == stat(result, "staged_rounds");
+                        }
+                    }
+                }
+        }
+
+    // otherwise the above has tested nothing
+    CHECK(some > 200);
+    CHECK(splits > 300);
+    CHECK(abandoned > 50);
+    CHECK(staged_went_on > 200);
+}
+
 // With threads, a search can also finish by restarting when nothing is left, and must then say
 // that it finished. Stopping early is different, and must not say so.
 TEST_CASE("threaded counting says whether it finished")
@@ -775,4 +858,128 @@ TEST_CASE("threaded counting says whether it finished")
             }
         }
     }
+}
+
+TEST_CASE("samples with threads are of different solutions, and all of them if asked")
+{
+    mt19937 rng{0x7a3b};
+    Family family{false, false, false, false};
+    for (int iter = 0; iter < 30; ++iter) {
+        auto pattern = random_graph(4, 0.5, 0.0, family, rng);
+        auto target = random_graph(6, 0.7, 0.0, family, rng);
+        auto solutions = brute_force_solutions(pattern, target, true, false, false);
+        for (auto how_many : {3ull, ~0ull}) {
+            auto params = make_params(Injectivity::Injective, false);
+            params.count_solutions = true;
+            params.n_threads = 3;
+            params.restarts_schedule = make_unique<GeometricRestartsSchedule>(2.0, 1.5);
+            params.sample_solutions = how_many;
+            INFO("iteration " << iter << "\n  pattern:" << describe(pattern) << "\n  target:" << describe(target));
+            check_sample(solve_homomorphism_problem(pattern, target, params), solutions, how_many);
+        }
+    }
+}
+
+// Whatever order the search finds solutions in, and however they are split up, every pair of
+// solutions must be equally likely: here, for a path on two vertices and two on their own,
+// into a path on five.
+TEST_CASE("samples are uniform")
+{
+    InputGraph pattern{4, false, false}, target{5, false, false};
+    pattern.add_edge(0, 1);
+    for (int i = 0; i < 4; ++i)
+        target.add_edge(i, i + 1);
+
+    for (int mode : {0, 1, 2}) {
+        INFO("mode " << mode);
+        map<map<int, int>, unsigned> singles;
+        unsigned in_order = 0, different_edge = 0;
+        loooong count;
+        const unsigned runs = 7'200;
+        for (unsigned seed = 0; seed < runs; ++seed) {
+            auto params = make_params(Injectivity::Injective, false);
+            params.count_solutions = true;
+            params.sample_solutions = 2;
+            params.sample_seed = seed;
+            if (0 != mode)
+                params.split_components = (1 == mode) ? ~0ull : 1ull;
+            if (2 == mode)
+                params.split_table_limit = 2;
+            auto result = solve_homomorphism_problem(pattern, target, params);
+            count = result.solution_count;
+            REQUIRE(result.sampled_solutions.size() == 2);
+            auto & a = result.sampled_solutions[0];
+            auto & b = result.sampled_solutions[1];
+            ++singles[a];
+            in_order += a < b;
+            different_edge += std::minmax(a.at(0), a.at(1)) != std::minmax(b.at(0), b.at(1));
+        }
+
+        // Eight places for the edge, then three values in order for the other two. The first
+        // of the pair alone is uniform, it is as likely to be the smaller, and the two have
+        // different edges as often as different solutions do.
+        REQUIRE(count == 48);
+        CHECK(singles.size() == 48);
+        double statistic = 0, expected = runs / 48.0;
+        for (auto & [_, n] : singles)
+            statistic += (n - expected) * (n - expected) / expected;
+        CHECK(std::abs(statistic - 47) < 6 * std::sqrt(2 * 47.0));
+        auto close = [&](unsigned n, double p) { return std::abs(n - runs * p) < 5 * std::sqrt(runs * p * (1 - p)); };
+        CHECK(close(in_order, 0.5));
+        CHECK(close(different_edge, 36.0 / 47.0));
+    }
+}
+
+TEST_CASE("the heuristic seed decides the search, and the sample seed does not")
+{
+    mt19937 rng{0x5eed};
+    Family family{false, false, false, false};
+    auto pattern = random_graph(5, 0.5, 0.0, family, rng);
+    auto target = random_graph(11, 0.5, 0.0, family, rng);
+
+    auto solve = [&](std::optional<unsigned> heuristic_seed, unsigned long long sample_seed) {
+        auto params = make_params(Injectivity::Injective, false);
+        params.count_solutions = true;
+        params.sample_solutions = 5;
+        params.sample_seed = sample_seed;
+        if (heuristic_seed)
+            params.heuristic_seed = *heuristic_seed;
+        // the order that solutions come in is as good as the search tree
+        vector<map<int, int>> order;
+        params.enumerate_callback = [&](const VertexToVertexMapping & mapping) {
+            order.push_back(mapping);
+            return true;
+        };
+        auto result = solve_homomorphism_problem(pattern, target, params);
+        return pair{order, result.sampled_solutions};
+    };
+
+    auto fixed = solve(std::nullopt, 1);
+    REQUIRE(fixed.first.size() > 100);
+    CHECK(solve(std::nullopt, 1) == fixed);
+    CHECK(solve(mt19937::default_seed, 1) == fixed);
+    auto other_sample = solve(std::nullopt, 2);
+    CHECK(other_sample.first == fixed.first);
+    CHECK(other_sample.second != fixed.second);
+    auto other_search = solve(1, 1);
+    CHECK(other_search.first != fixed.first);
+    CHECK(solve(1, 1) == other_search);
+}
+
+TEST_CASE("a sample needs counting, and the whole search")
+{
+    InputGraph pattern{2, false, false}, target{4, false, false};
+    auto params = make_params(Injectivity::Injective, false);
+    params.sample_solutions = 2;
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
+    params.count_solutions = true;
+    CHECK(solve_homomorphism_problem(pattern, target, params).sampled_solutions.size() == 2);
+    CHECK_THROWS_AS(solve_sip_by_decomposition(pattern, target, params), UnsupportedConfiguration);
+
+    unsigned seen = 0;
+    params.enumerate_callback = [&](const VertexToVertexMapping &) { return ++seen < 5; };
+    auto stopped = solve_homomorphism_problem(pattern, target, params);
+    CHECK(! stopped.complete);
+    CHECK(stopped.solution_count == 5);
+    CHECK(stopped.sampled_solutions.empty());
 }

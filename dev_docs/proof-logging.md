@@ -49,6 +49,10 @@ a counting statement as it searches, and ends with `output EQUIENUMERABLE FILE` 
 tagged formula that `count_statement --opb` writes for the statement. See
 [split-counting.md](split-counting.md).
 
+`--sample-solutions` changes nothing in a proof, which is still of the whole enumeration or count.
+VeriPB has no conclusion that says how some of the solutions were picked. The solver does check
+each solution in the sample against the graphs, as it does any other.
+
 Every label is defined once: `Proof` throws if a model row or proof line reuses one. VeriPB
 itself would let a later line take a label over, silently changing what every later citation
 of it means.

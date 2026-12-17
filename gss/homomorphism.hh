@@ -14,6 +14,7 @@
 #include <list>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -49,6 +50,12 @@ namespace gss
 
         /// Which value-ordering heuristic?
         ValueOrdering value_ordering_heuristic = ValueOrdering::Biased;
+
+        /// The random seed for the heuristics: the biased (default) and random value orderings.
+        /// This is fixed by default, so that running the same thing again gives the same search
+        /// tree, other than with threads or timed restarts. Each thread uses a different seed,
+        /// counting up from this one. It has nothing to do with sample_seed.
+        unsigned heuristic_seed = std::mt19937::default_seed;
 
         /// Which variable-ordering heuristic?
         VariableOrdering variable_ordering_heuristic = VariableOrdering::Dom;
@@ -190,6 +197,17 @@ namespace gss
         /// instead of logging each solution. No file is left if there are no solutions, or
         /// if the search does not finish, even if there was one there before.
         std::optional<std::string> split_statement;
+
+        /// When counting, also pick this many different solutions, or all of them if there are
+        /// not that many, every choice being equally likely: see
+        /// HomomorphismResult::sampled_solutions. This does no extra searching. With
+        /// split_components, it needs the counting statement in memory, whether or not
+        /// split_statement also writes it to a file. A proof says nothing about the sample.
+        std::optional<unsigned long long> sample_solutions;
+
+        /// With sample_solutions, the random seed for picking the sample. The same seed gives the
+        /// same sample if the search also goes the same way, which it need not with threads.
+        unsigned long long sample_seed = 0;
     };
 
     struct HomomorphismResult
@@ -208,6 +226,11 @@ namespace gss
 
         /// Number of solutions, only if enumerating
         loooong solution_count = 0;
+
+        /// With sample_solutions, the sample, in a random order, so that any part of it is
+        /// also a sample. It is empty if the search was not complete, because a sample of
+        /// what had been found by then would not be a sample of the solutions.
+        std::vector<VertexToVertexMapping> sampled_solutions;
 
         /// Did we perform a complete search? False if the timeout fired before the search
         /// concluded, even when the search itself then finished: preprocessing that the

@@ -5,10 +5,16 @@
 
 #include <list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
+
+namespace gss
+{
+    struct CountingStatement;
+}
 
 namespace gss::innards
 {
@@ -38,9 +44,11 @@ namespace gss::innards
 
     public:
         // Either both of the proofs are given, or neither. The table for finding nodes that
-        // have been written before is emptied when it reaches about sharing_limit bytes.
+        // have been written before is emptied when it reaches about sharing_limit bytes. The
+        // statement goes to a file, if there is one, and is kept in memory if it is to be
+        // used afterwards, and one or the other is needed. A proof needs the file.
         SplitProof(const std::shared_ptr<Proof> &, HomomorphismProofs *, int pattern_size, int target_size,
-            const std::string & statement_file, unsigned long long sharing_limit);
+            const std::optional<std::string> & statement_file, bool keep_statement, unsigned long long sharing_limit);
 
         // Removes the statement file, unless finish() wrote it in full.
         ~SplitProof();
@@ -115,6 +123,9 @@ namespace gss::innards
         // the core into exactly the statement's tagged formula, and conclude that it is
         // equienumerable with the input.
         auto finish(int root) -> void;
+
+        // Once finished, the statement, if it was to be kept.
+        auto statement() const -> const CountingStatement &;
     };
 }
 

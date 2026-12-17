@@ -8,7 +8,6 @@
 #include <list>
 #include <memory>
 #include <numeric>
-#include <random>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -26,7 +25,6 @@ using std::make_shared;
 using std::make_tuple;
 using std::max_element;
 using std::move;
-using std::mt19937;
 using std::pair;
 using std::reverse;
 using std::shared_ptr;
@@ -95,8 +93,6 @@ namespace
         vector<int> order, invorder;
 
         Watches<int, FlatWatchTable> watches;
-
-        mt19937 global_rand;
 
         std::unique_ptr<int[]> space;
 

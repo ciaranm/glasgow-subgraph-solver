@@ -1,5 +1,6 @@
 #include <gss/clique.hh>
 #include <gss/configuration.hh>
+#include <gss/counting_statement_sample.hh>
 #include <gss/homomorphism.hh>
 #include <gss/innards/graph_traits.hh>
 #include <gss/innards/homomorphism_domain.hh>
@@ -8,6 +9,7 @@
 #include <gss/innards/homomorphism_searcher.hh>
 #include <gss/innards/homomorphism_traits.hh>
 #include <gss/innards/proof.hh>
+#include <gss/innards/sampling.hh>
 #include <gss/innards/solve_state.hh>
 #include <gss/innards/split_proof.hh>
 #include <gss/innards/thread_utils.hh>
@@ -75,6 +77,8 @@ namespace
             result.complete = false;
     }
 
+    using SolutionReservoir = Reservoir<VertexToVertexMapping>;
+
     struct HomomorphismSolver
     {
         using Domains = vector<HomomorphismDomain>;
@@ -102,6 +106,9 @@ namespace
         // the search has found solutions, its root.
         SplitProof * split_proof = nullptr;
         optional<int> statement_root;
+
+        // With a sample to take, other than from a counting statement, where it goes.
+        SolutionReservoir * reservoir = nullptr;
 
         auto solve() -> HomomorphismResult
         {
@@ -131,8 +138,17 @@ namespace
             bool done = false;
             unsigned number_of_restarts = 0;
 
-            HomomorphismSearcher searcher(
-                model, params, [](const HomomorphismAssignments &) -> bool { return true; }, proof, state.watches);
+            // this is asked once about each solution that is counted
+            auto sample = [&](const HomomorphismAssignments & a) -> bool {
+                if (reservoir)
+                    reservoir->add([&] {
+                        VertexToVertexMapping v;
+                        HomomorphismSearcher::expand_to_full_result(a, v);
+                        return v;
+                    });
+                return true;
+            };
+            HomomorphismSearcher searcher(model, params, sample, proof, state.watches);
             if (split_proof)
                 searcher.set_split_proof(split_proof);
 
@@ -306,10 +322,14 @@ namespace
     {
         unsigned n_threads;
 
+        // with a sample to take, where it goes
+        SolutionReservoir * reservoir;
+
         ThreadedSolver(SolveState & s, const HomomorphismParams & p,
-            const std::shared_ptr<Proof> & r, unsigned t) :
+            const std::shared_ptr<Proof> & r, unsigned t, SolutionReservoir * e) :
             HomomorphismSolver(s, p, r),
-            n_threads(t)
+            n_threads(t),
+            reservoir(e)
         {
         }
 
@@ -355,7 +375,7 @@ namespace
                     &model = this->model, &params = this->params, proof = this->proof, n_threads = this->n_threads,
                     &common_result, &common_result_mutex, &by_thread_nodes, &by_thread_propagations,
                     &wait_for_new_nogoods_barrier, &synced_nogoods_barrier, &restart_synchroniser, &stopped_early,
-                    &duplicate_filter_set, &duplicate_filter_set_mutex](unsigned t) -> void {
+                    &duplicate_filter_set, &duplicate_filter_set_mutex, reservoir = this->reservoir](unsigned t) -> void {
                 // do the search
                 HomomorphismResult thread_result;
 
@@ -366,11 +386,15 @@ namespace
                         VertexToVertexMapping v;
                         searchers[t]->expand_to_full_result(a, v);
                         unique_lock<mutex> lock{duplicate_filter_set_mutex};
-                        return duplicate_filter_set.insert(v).second;
+                        if (! duplicate_filter_set.insert(v).second)
+                            return false;
+                        if (reservoir)
+                            reservoir->add([&] { return v; });
+                        return true;
                     },
                     proof, thread_watches[t]);
                 if (0 != t)
-                    searchers[t]->set_seed(t);
+                    searchers[t]->set_seed(params.heuristic_seed + t);
 
                 unsigned number_of_restarts = 0;
 
@@ -829,11 +853,18 @@ namespace
             if (split_proof)
                 split_proof->begin();
 
+            // Without splitting, every solution is visited, so a sample is picked as they go by.
+            optional<SolutionReservoir> reservoir;
+            if (params.sample_solutions && ! split_proof)
+                reservoir.emplace(*params.sample_solutions, params.sample_seed);
+            auto * const reservoir_if_any = reservoir ? &*reservoir : nullptr;
+
             HomomorphismResult result;
             optional<int> statement_root;
             if (1 == params.n_threads) {
                 SequentialSolver solver(ctx.state, params, proof);
                 solver.split_proof = split_proof;
+                solver.reservoir = reservoir_if_any;
                 result = solver.solve();
                 statement_root = solver.statement_root;
             }
@@ -842,15 +873,22 @@ namespace
                     throw UnsupportedConfiguration{"Threaded search requires restarts"};
 
                 unsigned n_threads = how_many_threads(params.n_threads);
-                ThreadedSolver solver(ctx.state, params, proof, n_threads);
+                ThreadedSolver solver(ctx.state, params, proof, n_threads, reservoir_if_any);
                 result = solver.solve();
             }
 
             if (split_proof) {
                 if (statement_root) {
                     split_proof->finish(*statement_root);
-                    result.extra_stats.emplace_back("split_statement_file = " + *params.split_statement);
+                    if (params.split_statement)
+                        result.extra_stats.emplace_back("split_statement_file = " + *params.split_statement);
                     split_proof->add_stats(result.extra_stats);
+                    if (params.sample_solutions && result.complete)
+                        for (auto & values : sample_counting_statement(split_proof->statement(), *params.sample_solutions, params.sample_seed)) {
+                            auto & mapping = result.sampled_solutions.emplace_back();
+                            for (unsigned p = 0; p < values.size(); ++p)
+                                mapping.emplace(p, values[p]);
+                        }
                 }
                 else if (proof) {
                     if (result.complete)
@@ -860,6 +898,8 @@ namespace
                 }
             }
             else if (proof) {
+                // (that these are also the solutions a sample came from is not something a
+                // proof can say)
                 if (params.count_solutions)
                     // counting / enumeration: a complete search yields ENUMERATION_COMPLETE,
                     // otherwise (timeout or solution limit) ENUMERATION_PARTIAL
@@ -871,6 +911,9 @@ namespace
                 else
                     proof->finish_unknown_proof();
             }
+
+            if (reservoir && result.complete)
+                result.sampled_solutions = reservoir->take();
 
             ctx.result = move(result);
             return StepOutcome::Concluded;
@@ -903,6 +946,9 @@ auto gss::solve_homomorphism_problem(
         vertex_from_user(pattern, p, "pattern");
         vertex_from_user(target, t, "target");
     }
+
+    if (params.sample_solutions && ! params.count_solutions)
+        throw UnsupportedConfiguration{"Sampling solutions needs --count-solutions"};
 
     // Splitting into components counts each component's solutions without visiting the
     // combinations, so it needs everything that relates two components to be a constraint it
@@ -958,10 +1004,12 @@ auto gss::solve_homomorphism_problem(
     // terminal step (see dev_docs/preprocessor-refactor.md).
     // The counting statement's file is opened before any step can conclude, so that however
     // this ends, unless the statement is finished, no file is left: neither part of this
-    // one, nor one from an earlier run that could be mistaken for it.
+    // one, nor one from an earlier run that could be mistaken for it. A sample needs the
+    // statement too, with or without a file.
     unique_ptr<SplitProof> split_proof;
-    if (params.split_statement)
-        split_proof = make_unique<SplitProof>(proof, hom_proofs.get(), pattern.size(), target.size(), *params.split_statement, params.split_cache_limit);
+    if (params.split_statement || (params.split_components && params.sample_solutions))
+        split_proof = make_unique<SplitProof>(proof, hom_proofs.get(), pattern.size(), target.size(), params.split_statement,
+            params.sample_solutions.has_value(), params.split_cache_limit);
 
     SolveContext ctx{pattern, target, params, proof, hom_proofs.get(), split_proof.get(), {}, {}};
 
