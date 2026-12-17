@@ -31,6 +31,7 @@ auto main(int argc, char * argv[]) -> int
             ("help", "Display help information") //
             ("opb", "Write the tagged formula to this file", cxxopts::value<string>()) //
             ("render", "Print the statement as a compressed form of its solutions") //
+            ("latex", "Write what --render would print to this file, as LaTeX", cxxopts::value<string>()) //
             ("format", "With --pattern and --target, the format of the graph files, to print vertex names", cxxopts::value<string>()->default_value("auto")) //
             ("pattern", "The pattern graph, to print its vertex names", cxxopts::value<string>()) //
             ("target", "The target graph, to print its vertex names", cxxopts::value<string>());
@@ -91,6 +92,13 @@ auto main(int argc, char * argv[]) -> int
 
         if (options_vars.count("render"))
             render_counting_statement(cout, statement, names);
+
+        if (options_vars.count("latex")) {
+            ofstream out{options_vars["latex"].as<string>()};
+            render_counting_statement_latex(out, statement, names);
+            if (! out)
+                throw CountingStatementError{"error writing " + options_vars["latex"].as<string>()};
+        }
 
         return EXIT_SUCCESS;
     }

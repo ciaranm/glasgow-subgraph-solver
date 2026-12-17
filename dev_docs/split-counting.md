@@ -329,6 +329,12 @@ giving its vertices distinct values from a larger set as `{u v} distinct in {3 4
 `distinct` node is written the same way in place, or as `u in {3 4 5}` for one vertex.
 `--pattern` and `--target` give vertex names.
 
+`count_statement --latex FILE` writes the same definitions as LaTeX, to `\input` in a paper. It
+needs no packages, and TeX breaks the lines, so it fits any column width. Names are numbered in
+the order they are mentioned. How everything looks is in the `\CS...` macros at the top of the file,
+and a document can change any of them by defining it first.
+`test-instances/split/worked_example_whole.tex` is the worked example, not pinned.
+
 None of this needs a proof, and none of it is part of what checks a count: it reads a
 statement that has already been checked for well-formedness. The statement is written the
 same, byte for byte, with or without `--prove`. Given the search's order, it is also the same
