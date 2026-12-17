@@ -14,7 +14,7 @@
 # that some splits are refused, some accepted with a small clash set, and some nested.
 # Each instance is then done again with --split-table-limit, with limits so small that splits are
 # often abandoned, and what they wrote to the statement and the proof has to be taken back.
-# Then six fixed instances from test-instances/split, described below.
+# Then seven fixed instances from test-instances/split, described below.
 # The instances come from awk's random numbers, so they may differ between awk
 # implementations; every one of them is checked the same way.
 #
@@ -68,6 +68,7 @@ checked=0
 splits=0
 nested=0
 abandoned=0
+shared=0
 
 # check <tag> <pattern> <target> <bound> [extra options...]
 # with the options for when to abandon a split in the array limits
@@ -94,6 +95,7 @@ check() {
     echo "${out}" | grep -q '^splits = [1-9]' && splits=$((splits + 1))
     echo "${out}" | grep -q '^nested_splits = [1-9]' && nested=$((nested + 1))
     echo "${out}" | grep -q '^split_abandoned = [1-9]' && abandoned=$((abandoned + 1))
+    echo "${out}" | grep -q '^statement_nodes_shared = [1-9]' && shared=$((shared + 1))
 
     if [ -s "${stmt}" ]; then
         counted=$("${count_statement}" "${stmt}" --opb "${proof}.tagged.opb" | grep '^count' | sed 's/count/solution_count/')
@@ -160,14 +162,17 @@ check empty_into_edge_noninjective "${workdir}/empty.lad" "${workdir}/edge.lad" 
 # The worked example in dev_docs/split-counting.md.
 check worked_example "${fixed}/worked_example_pattern.csv" "${fixed}/worked_example_target.csv" 1000
 
-# Two fixed instances, from a random search, for what is left behind by an abandoned split. In
+# Three fixed instances, from a random search, for what is left behind by an abandoned split. In
 # the first, a later split would use a result cached inside the abandoned one, whose nodes
 # have gone. In the second, the abandoned split is at the root, where the search starts out at
-# proof level 0, so its lines would not be wiped with the rest.
+# proof level 0, so its lines would not be wiped with the rest. In the third, a node written after
+# the abandoned split has the number of one inside it, and needs its own footprint lemma.
 limits=(--split-table-limit 4 --split-pair-limit 3 --split-waste-percent 100)
 check abandoned_cached_result "${fixed}/abandoned_cached_result_pattern.lad" "${fixed}/abandoned_cached_result_target.lad" 16
 limits=(--split-table-limit 2 --split-pair-limit 30 --split-waste-percent 100 --split-cache-limit 1)
 check abandoned_at_root "${fixed}/abandoned_at_root_pattern.lad" "${fixed}/abandoned_at_root_target.lad" 4
+limits=(--split-table-limit 50 --split-pair-limit 30 --split-waste-percent 100)
+check abandoned_footprint "${fixed}/abandoned_footprint_pattern.lad" "${fixed}/abandoned_footprint_target.lad" 1
 
-echo "${checked} instances checked, ${splits} of them split, ${nested} with nested splits, ${abandoned} with abandoned splits, ${fails} failed"
-[ "${fails}" -eq 0 ] && [ "${abandoned}" -ge 30 ]
+echo "${checked} instances checked, ${splits} of them split, ${nested} with nested splits, ${abandoned} with abandoned splits, ${shared} with shared nodes, ${fails} failed"
+[ "${fails}" -eq 0 ] && [ "${abandoned}" -ge 30 ] && [ "${shared}" -ge 30 ]

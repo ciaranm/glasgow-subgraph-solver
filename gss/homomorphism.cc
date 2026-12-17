@@ -829,6 +829,7 @@ namespace
                 if (statement_root) {
                     split_proof->finish(*statement_root);
                     result.extra_stats.emplace_back("split_statement_file = " + *params.split_statement);
+                    split_proof->add_stats(result.extra_stats);
                 }
                 else if (proof) {
                     if (result.complete)
@@ -928,7 +929,7 @@ auto gss::solve_homomorphism_problem(
     // one, nor one from an earlier run that could be mistaken for it.
     unique_ptr<SplitProof> split_proof;
     if (params.split_statement)
-        split_proof = make_unique<SplitProof>(proof, hom_proofs.get(), pattern.size(), target.size(), *params.split_statement);
+        split_proof = make_unique<SplitProof>(proof, hom_proofs.get(), pattern.size(), target.size(), *params.split_statement, params.split_cache_limit);
 
     SolveContext ctx{pattern, target, params, proof, hom_proofs.get(), split_proof.get(), {}, {}};
 
