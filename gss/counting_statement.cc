@@ -139,6 +139,11 @@ auto CountingStatementWriter::number_of_nodes() const -> int
     return _counts.size();
 }
 
+auto CountingStatementWriter::take_back_from(int node) -> void
+{
+    _counts.resize(node);
+}
+
 auto CountingStatementWriter::count(int node) const -> const loooong &
 {
     return _counts.at(node);

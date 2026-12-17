@@ -114,6 +114,8 @@ namespace
             if (! model.initialise_domains(domains, params.staged)) {
                 result.complete = true;
                 keep_complete_only_if_in_time(params, result);
+                if (params.staged)
+                    result.extra_stats.emplace_back("staged_rounds = 1");
                 model.add_extra_stats(result.extra_stats);
                 return result;
             }
@@ -140,6 +142,10 @@ namespace
             // schedule for Stage 2. Nogoods accumulated in Stage 1 persist in state.watches
             // across the transition. If Stage 1 concludes first, no supplementals are built.
             bool staging = params.staged;
+            // Under splitting, Stage 1 does not split, and gives up at its first solution
+            // (see HomomorphismSearcher::set_splitting), so it concludes only when there
+            // are none. Stage 2 splits.
+            searcher.set_splitting(! staging);
             unique_ptr<RestartsSchedule> stage1_schedule;
             if (staging)
                 stage1_schedule = make_unique<GeometricRestartsSchedule>(double(params.staged_first_round_backtracks), 1.0);
@@ -210,6 +216,9 @@ namespace
                         done = true;
                         break;
 
+                    case SearchResult::SplitTooLarge:
+                        throw std::logic_error{"a split that was too large was not caught"};
+
                     case SearchResult::Restart:
                         // Stage-1 -> Stage-2 transition (once): the cheap round did not
                         // conclude, so build (and, when proving, derive) the supplemental
@@ -232,6 +241,7 @@ namespace
                                 d.fixed = false;
                             assignments.values.clear();
                             staging = false;
+                            searcher.set_splitting(true);
                             active_schedule = params.restarts_schedule.get();
                         }
                         break;
@@ -251,6 +261,8 @@ namespace
 
             if (params.restarts_schedule->might_restart())
                 result.extra_stats.emplace_back("restarts = " + to_string(number_of_restarts));
+            if (params.staged)
+                result.extra_stats.emplace_back("staged_rounds = " + to_string(staging ? 1 : 2));
 
             result.extra_stats.emplace_back("shape_graphs = " + to_string(model.max_graphs));
 
@@ -433,6 +445,10 @@ namespace
                         case SearchResult::Aborted:
                             searchers[t]->watches.post_nogood(Nogood<HomomorphismAssignment>{});
                             break;
+
+                        case SearchResult::SplitTooLarge:
+                            // splitting is refused with threads
+                            throw std::logic_error{"a split in threaded search"};
 
                         case SearchResult::Restart:
                             break;
@@ -822,6 +838,7 @@ namespace
                 if (statement_root) {
                     split_proof->finish(*statement_root);
                     result.extra_stats.emplace_back("split_statement_file = " + *params.split_statement);
+                    split_proof->add_stats(result.extra_stats);
                 }
                 else if (proof) {
                     if (result.complete)
@@ -881,6 +898,8 @@ auto gss::solve_homomorphism_problem(
     // would fit that too, but it is refused because its proofs are not written.
     if (params.split_statement && ! params.split_components)
         throw UnsupportedConfiguration{"A counting statement needs splitting into components"};
+    if (params.split_table_limit && ! params.split_components)
+        throw UnsupportedConfiguration{"A limit on the tables of splits needs splitting into components"};
     if (params.split_components) {
         if (0 == *params.split_components)
             throw UnsupportedConfiguration{"Splitting into components needs a limit of at least 1, since every split has at least one possible footprint"};
@@ -894,8 +913,8 @@ auto gss::solve_homomorphism_problem(
             throw UnsupportedConfiguration{"Splitting into components cannot be used with local injectivity"};
         if (params.induced)
             throw UnsupportedConfiguration{"Splitting into components cannot be used with induced mappings"};
-        if (1 != params.n_threads || params.staged || params.restarts_schedule->might_restart())
-            throw UnsupportedConfiguration{"Splitting into components needs a sequential search without restarts, use --restarts none and no --staged"};
+        if (1 != params.n_threads || params.restarts_schedule->might_restart())
+            throw UnsupportedConfiguration{"Splitting into components needs a sequential search without restarts, use --restarts none"};
         if (! params.pattern_less_constraints.empty() || ! params.target_occur_less_constraints.empty())
             throw UnsupportedConfiguration{"Splitting into components cannot be used with less-constraints"};
     }
@@ -930,7 +949,7 @@ auto gss::solve_homomorphism_problem(
     // one, nor one from an earlier run that could be mistaken for it.
     unique_ptr<SplitProof> split_proof;
     if (params.split_statement)
-        split_proof = make_unique<SplitProof>(proof, hom_proofs.get(), pattern.size(), target.size(), *params.split_statement);
+        split_proof = make_unique<SplitProof>(proof, hom_proofs.get(), pattern.size(), target.size(), *params.split_statement, params.split_cache_limit);
 
     SolveContext ctx{pattern, target, params, proof, hom_proofs.get(), split_proof.get(), {}, {}};
 

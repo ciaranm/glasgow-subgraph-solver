@@ -34,7 +34,8 @@ namespace gss
     /// row of its table together with an object of each distinct node and of each name.
     /// Nodes other than distinct nodes that are shared, or that are multiplied by something
     /// else with more than one object, get a name; everything else is multiplied out in
-    /// place.
+    /// place. A shared node that is one table itself, and would only be mentioned once, is
+    /// written in place of its name.
     auto render_counting_statement(std::ostream &, const CountingStatement &, const CountingStatementNames & = {}) -> void;
 }
 

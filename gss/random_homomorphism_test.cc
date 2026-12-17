@@ -297,6 +297,14 @@ TEST_CASE("random instances: solver enumeration matches the brute-force oracle")
                         auto split_count = solve_homomorphism_problem(pattern, target, params);
                         CHECK(split_count.solution_count == int(expected.size()));
                         CHECK(split_count.complete);
+
+                        // Staged, the first round gives up at its first solution, so
+                        // whatever it found must not be counted twice or lost.
+                        params.staged = true;
+                        auto staged_split_count = solve_homomorphism_problem(pattern, target, params);
+                        CHECK(staged_split_count.solution_count == int(expected.size()));
+                        CHECK(staged_split_count.complete);
+                        params.staged = false;
                     }
                     params.split_components = std::nullopt;
 
@@ -500,7 +508,7 @@ TEST_CASE("random instances: solutions arrive in the order the branching lists a
     CHECK(interesting > 1000);
 }
 
-TEST_CASE("splitting into components refuses a limit of zero, and a statement on its own")
+TEST_CASE("splitting into components refuses a limit of zero, and a statement or table limit on its own")
 {
     InputGraph pattern{2, false, false}, target{3, false, false};
     auto params = make_params(Injectivity::NonInjective, false);
@@ -511,6 +519,9 @@ TEST_CASE("splitting into components refuses a limit of zero, and a statement on
     CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
     params.split_components = std::nullopt;
     params.split_statement = "unused.stmt";
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
+    params.split_statement = std::nullopt;
+    params.split_table_limit = 1000;
     CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
 }
 
@@ -524,6 +535,8 @@ TEST_CASE("random instances: splitting into components matches plain counting")
     mt19937 rng{0x5b1e};
 
     unsigned long long splits = 0, nested_splits = 0, clears = 0;
+    unsigned long long staged_concluded_early = 0, staged_went_on = 0, staged_abandoned = 0;
+    unsigned long long tried = 0, tried_and_made = 0, abandoned = 0, abandoned_for_pairs = 0, known_too_large = 0, abandoned_for_work = 0;
     for (auto & family : all_families()) {
         for (int iter = 0; iter < 100; ++iter) {
             int np = 4 + int(rng() % 5); // 4..8
@@ -562,6 +575,77 @@ TEST_CASE("random instances: splitting into components matches plain counting")
                     nested_splits += stat(split, "nested_splits");
                     clears += stat(split, "split_cache_clears");
                 }
+
+                // Staged, with first rounds of one and of four backtracks. The first round
+                // does not split and gives up at its first solution, so it concludes only
+                // where there are none, and otherwise the second round splits from the
+                // start. Both must be seen, or this has tested only one of them. Then the same
+                // when the second round also abandons splits.
+                for (auto [budget, threshold, tables] : {
+                         std::tuple{1u, ~0ull, std::optional<unsigned long long>{}},
+                         std::tuple{4u, ~0ull, std::optional<unsigned long long>{}},
+                         std::tuple{1u, 1ull, std::optional{5ull}},
+                         std::tuple{4u, 16ull, std::optional{1ull}}}) {
+                    INFO("family " << family.name() << ", iteration " << iter
+                                   << ", |pattern|=" << np << ", |target|=" << nt
+                                   << ", injectivity=" << int(injectivity) << ", staged, first round " << budget
+                                   << ", threshold=" << threshold << ", table limit=" << (tables ? std::to_string(*tables) : "none")
+                                   << "\n  pattern:" << describe(pattern)
+                                   << "\n  target:" << describe(target)
+                                   << "\n  plain=" << plain.solution_count);
+                    params.split_components = threshold;
+                    params.split_table_limit = tables;
+                    params.split_cache_limit = 1ull << 30;
+                    params.staged = true;
+                    params.staged_first_round_backtracks = budget;
+                    auto staged = solve_homomorphism_problem(pattern, target, params);
+                    CHECK(staged.solution_count == plain.solution_count);
+                    CHECK(staged.complete);
+                    auto rounds = stat(staged, "staged_rounds");
+                    staged_concluded_early += (1 == rounds);
+                    staged_went_on += (2 == rounds);
+                    staged_abandoned += stat(staged, "split_abandoned");
+                    params.staged = false;
+                    params.split_table_limit = std::nullopt;
+                }
+
+                // Likewise when splits over the threshold are tried, and abandoned for
+                // ordinary search when their tables or the pairs to combine are too many. The
+                // limits go from one that nearly everything reaches, at any depth, to ones that
+                // only some do; and with and without stopping when too much has been wasted.
+                params.split_cache_limit = 1ull << 30;
+                for (auto [threshold, tables, pairs, waste, cache_limit] : {
+                         std::tuple{1ull, 0ull, 1ull << 30, 100u, 1ull << 30},
+                         std::tuple{1ull, 1ull, 1ull << 30, 100u, 1ull << 30},
+                         std::tuple{1ull, 5ull, 1ull << 30, 100u, 1ull << 30},
+                         std::tuple{16ull, 20ull, 1ull << 30, 100u, 1ull << 30},
+                         std::tuple{16ull, 20ull, 1ull << 30, 0u, 1ull << 30},
+                         std::tuple{1ull, 100ull, 1ull << 30, 100u, 1ull},
+                         std::tuple{1ull, 1000ull, 4ull, 100u, 1ull << 30},
+                         std::tuple{64ull, 1000ull, 50ull, 100u, 4096ull}}) {
+                    INFO("family " << family.name() << ", iteration " << iter
+                                   << ", injectivity=" << int(injectivity) << ", threshold=" << threshold
+                                   << ", table limit=" << tables << ", pair limit=" << pairs << ", waste=" << waste
+                                   << ", cache limit=" << cache_limit
+                                   << "\n  pattern:" << describe(pattern)
+                                   << "\n  target:" << describe(target)
+                                   << "\n  plain=" << plain.solution_count);
+
+                    params.split_components = threshold;
+                    params.split_table_limit = tables;
+                    params.split_pair_limit = pairs;
+                    params.split_waste_percent = waste;
+                    params.split_cache_limit = cache_limit;
+                    auto split = solve_homomorphism_problem(pattern, target, params);
+                    CHECK(split.solution_count == plain.solution_count);
+                    CHECK(split.complete);
+                    tried += stat(split, "split_tried");
+                    tried_and_made += stat(split, "split_tried_and_made");
+                    abandoned += stat(split, "split_abandoned");
+                    abandoned_for_pairs += stat(split, "split_abandoned_for_pairs");
+                    known_too_large += stat(split, "split_known_too_large");
+                    abandoned_for_work += stat(split, "split_abandoned_for_work");
+                }
             }
         }
     }
@@ -570,6 +654,15 @@ TEST_CASE("random instances: splitting into components matches plain counting")
     CHECK(splits > 1000);
     CHECK(nested_splits > 100);
     CHECK(clears > 100);
+    CHECK(staged_concluded_early > 500);
+    CHECK(staged_went_on > 2000);
+    CHECK(staged_abandoned > 500);
+    INFO("tried " << tried << ", made " << tried_and_made << ", abandoned " << abandoned << ", for pairs " << abandoned_for_pairs << ", known " << known_too_large << ", for work " << abandoned_for_work);
+    CHECK(tried_and_made > 1000);
+    CHECK(abandoned > 1000);
+    CHECK(abandoned_for_pairs > 100);
+    CHECK(known_too_large > 100);
+    CHECK(abandoned_for_work > 100);
 }
 
 // Splitting with assumptions, which fix vertices before the first split, and with branching
@@ -579,8 +672,8 @@ TEST_CASE("random instances: splitting into components with assumptions and bran
 {
     mt19937 rng{0xa5b1};
 
-    unsigned long long splits = 0, nested_splits = 0;
-    unsigned cut_down = 0, emptied = 0;
+    unsigned long long splits = 0, nested_splits = 0, abandoned = 0;
+    unsigned cut_down = 0, emptied = 0, staged_went_on = 0;
     for (auto & family : all_families()) {
         for (int iter = 0; iter < 60; ++iter) {
             int np = 4 + int(rng() % 5); // 4..8
@@ -605,19 +698,31 @@ TEST_CASE("random instances: splitting into components with assumptions and bran
 
                 params.branch_first_on = random_vertices(pattern, rng() % 4, rng);
                 params.branch_assigning_first = random_vertices(target, rng() % 4, rng);
-                for (auto threshold : {1ull, 64ull, ~0ull}) {
+                params.staged_first_round_backtracks = 1;
+                for (auto [threshold, tables, staged] : {
+                         std::tuple{1ull, std::optional<unsigned long long>{}, false},
+                         std::tuple{64ull, std::optional<unsigned long long>{}, false},
+                         std::tuple{~0ull, std::optional<unsigned long long>{}, false},
+                         std::tuple{~0ull, std::optional<unsigned long long>{}, true},
+                         std::tuple{1ull, std::optional{5ull}, false},
+                         std::tuple{16ull, std::optional{1ull}, true}}) {
                     INFO("family " << family.name() << ", iteration " << iter
                                    << ", injectivity=" << int(injectivity) << ", threshold=" << threshold
+                                   << ", table limit=" << (tables ? to_string(*tables) : "none") << ", staged=" << staged
                                    << "\n  pattern:" << describe(pattern)
                                    << "\n  target:" << describe(target)
                                    << "\n  assumptions:" << description
                                    << "\n  plain=" << plain.solution_count);
                     params.split_components = threshold;
+                    params.split_table_limit = tables;
+                    params.staged = staged;
                     auto split = solve_homomorphism_problem(pattern, target, params);
                     CHECK(split.solution_count == plain.solution_count);
                     CHECK(split.complete);
                     splits += stat(split, "splits");
                     nested_splits += stat(split, "nested_splits");
+                    abandoned += stat(split, "split_abandoned");
+                    staged_went_on += (2 == stat(split, "staged_rounds"));
                 }
             }
         }
@@ -626,6 +731,8 @@ TEST_CASE("random instances: splitting into components with assumptions and bran
     // otherwise the above has tested nothing
     CHECK(splits > 1000);
     CHECK(nested_splits > 100);
+    CHECK(abandoned > 500);
+    CHECK(staged_went_on > 500);
     CHECK(cut_down > 200);
     CHECK(emptied > 100);
 }

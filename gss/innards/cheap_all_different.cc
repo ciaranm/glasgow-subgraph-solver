@@ -3,11 +3,14 @@
 
 #include <tuple>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 using namespace gss;
 using namespace gss::innards;
 
 using std::conditional_t;
+using std::pair;
 using std::shared_ptr;
 using std::tuple;
 using std::vector;
@@ -30,7 +33,16 @@ namespace
         // elements, and next is indexed by domain.
         vector<int> first(domains.size() + 1, -1), next(domains.size(), -1);
 
-        [[maybe_unused]] conditional_t<proof_, vector<int>, tuple<>> lhs, hall_lhs, hall_rhs;
+        // For proofs, each Hall set is written as what it adds to the one before it, and
+        // without any variable that has only one value left when we reach it, nor that value:
+        // that variable's injectivity row already propagates. These are the variables since
+        // the last Hall set, the values taken by variables with one value left, and the Hall
+        // sets that have not been needed yet.
+        [[maybe_unused]] conditional_t<proof_, vector<int>, tuple<>> lhs;
+        [[maybe_unused]] conditional_t<proof_, SVOBitset, tuple<>> only_values;
+        [[maybe_unused]] conditional_t<proof_, vector<pair<vector<int>, vector<int>>>, tuple<>> pending_hall_sets;
+        if constexpr (proof_)
+            only_values = SVOBitset{target_size, 0};
 
         // Iterate backwards, because we insert elements at the head of
         // lists and we want the sort to be stable
@@ -59,8 +71,6 @@ namespace
         //   rather than OR-ing and counting every remaining domain over the whole target.
         bool hall_is_empty = true, union_is_saturated = false;
 
-        [[maybe_unused]] conditional_t<proof_, unsigned, tuple<>> last_outputted_hall_size{};
-
         // On failure, report every variable considered so far (the ones whose domains made
         // up the failing union, plus the one that failed), in the order they were taken.
         auto report_blame = [&](unsigned upto_bucket, int upto_index) {
@@ -81,9 +91,6 @@ namespace
             while (domain_index != -1) {
                 auto & d = domains.at(domain_index);
 
-                if constexpr (proof_)
-                    lhs.push_back(d.v);
-
                 [[maybe_unused]] conditional_t<proof_, unsigned, tuple<>> old_d_values_count;
                 if constexpr (proof_)
                     old_d_values_count = d.values.count();
@@ -94,9 +101,10 @@ namespace
                 }
 
                 if constexpr (proof_)
-                    if (last_outputted_hall_size != hall.count() && d.count != old_d_values_count) {
-                        last_outputted_hall_size = hall.count();
-                        model->proofs()->emit_hall_set_or_violator(hall_lhs, hall_rhs);
+                    if (d.count != old_d_values_count) {
+                        for (auto & [hall_lhs, hall_rhs] : pending_hall_sets)
+                            model->proofs()->emit_hall_set_or_violator(hall_lhs, hall_rhs);
+                        pending_hall_sets.clear();
                     }
 
                 if (0 == d.count) {
@@ -109,6 +117,13 @@ namespace
                     continue;
                 }
 
+                if constexpr (proof_) {
+                    if (1 == d.count)
+                        only_values |= d.values;
+                    else
+                        lhs.push_back(d.v);
+                }
+
                 domains_so_far |= d.values;
                 ++neighbours_so_far;
 
@@ -119,22 +134,30 @@ namespace
                 if (domains_so_far_popcount < neighbours_so_far) {
                     // hall violator, so we fail (after outputting a proof)
                     if constexpr (proof_) {
-                        vector<int> rhs(domains_so_far.begin(), domains_so_far.end());
-                        model->proofs()->emit_hall_set_or_violator(lhs, rhs);
+                        // (if there is nothing here, two variables have the same only value)
+                        if (! lhs.empty()) {
+                            auto added = domains_so_far;
+                            added.intersect_with_complement(hall);
+                            added.intersect_with_complement(only_values);
+                            model->proofs()->emit_hall_set_or_violator(lhs, vector<int>(added.begin(), added.end()));
+                        }
                     }
                     report_blame(i, domain_index);
                     return false;
                 }
                 else if (domains_so_far_popcount == neighbours_so_far) {
+                    if constexpr (proof_) {
+                        if (! lhs.empty()) {
+                            auto added = domains_so_far;
+                            added.intersect_with_complement(hall);
+                            added.intersect_with_complement(only_values);
+                            pending_hall_sets.emplace_back(lhs, vector<int>(added.begin(), added.end()));
+                            lhs.clear();
+                        }
+                    }
                     // equivalent to hall=domains_so_far
                     hall |= domains_so_far;
                     hall_is_empty = false;
-                    if constexpr (proof_) {
-                        hall_lhs.clear();
-                        for (auto & l : lhs)
-                            hall_lhs.push_back(l);
-                        hall_rhs.assign(domains_so_far.begin(), domains_so_far.end());
-                    }
                 }
                 domain_index = next[domain_index];
             }

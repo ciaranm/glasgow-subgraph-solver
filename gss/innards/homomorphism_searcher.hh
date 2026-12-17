@@ -22,7 +22,10 @@ namespace gss::innards
         Unsatisfiable,
         Satisfiable,
         SatisfiableButKeepGoing,
-        Restart
+        Restart,
+        // Inside a split's component, the tables have outgrown HomomorphismParams::split_table_limit.
+        // The split whose component it is catches this, and abandons itself.
+        SplitTooLarge
     };
 
     struct HomomorphismAssignment
@@ -139,9 +142,41 @@ namespace gss::innards
         ComponentTable * _table = nullptr;
         unsigned long long _splits = 0, _nested_splits = 0;
 
+        // Whether search nodes may split, when splitting is asked for. Staging turns it off
+        // for its first round, which then gives up at its first solution rather than count
+        // it (see set_splitting).
+        bool _splitting = false;
+
         // When splitting, search nodes whose last unassigned vertex was counted directly.
         unsigned long long _last_vertices = 0;
         std::unique_ptr<SplitCaches> _split_caches;
+
+        // With split_table_limit: the entries in the tables of every split under way, and the
+        // log of the number of footprints that a split must now have at most to be tried. The
+        // latter comes down below a search node whose split was abandoned, and goes back up on
+        // leaving it.
+        unsigned long long _table_entries = 0;
+        double _try_split_up_to = std::numeric_limits<double>::infinity();
+
+        // Likewise, for working out whether abandoned splits are costing too much, and to
+        // report: pairs looked at in combining, and what went into abandoned splits.
+        unsigned long long _combining_pairs = 0, _delivered_entries = 0, _wasted_work = 0, _abandoned_for_work = 0;
+        unsigned long long _tried_splits = 0, _tried_and_made = 0, _abandoned_splits = 0, _abandoned_for_pairs = 0, _known_too_large = 0,
+                           _held_back = 0, _wasted_nodes = 0, _wasted_pairs = 0, _most_table_entries = 0;
+
+        // Add to the table, and whether the tables are still within their limit.
+        auto add_to_table(const std::vector<int> & key, const loooong & count) -> void;
+        auto tables_too_large() const -> bool;
+
+        // A rough measure of everything done so far that does not depend on the clock, and
+        // what it may get to before the attempt at a split under way has to be abandoned.
+        auto work_done(unsigned long long nodes) const -> unsigned long long;
+        auto out_of_work(unsigned long long nodes) const -> bool;
+        double _work_limit = std::numeric_limits<double>::infinity();
+
+        // Likewise, for the entries in the tables. A split under the threshold that is not
+        // inside an attempt has no limit, since the threshold already bounds its tables.
+        unsigned long long _table_limit = std::numeric_limits<unsigned long long>::max();
 
         // With a counting statement: what the last search node returned, and where the
         // decisions of the component search under way begin in the assignments, so that its
@@ -176,13 +211,15 @@ namespace gss::innards
             loooong & solution_count) -> SearchResult;
 
         // When splitting, whether the unassigned vertices fall into two or more components
-        // and the split is not too large to make (see split_into_components).
-        auto worth_splitting(const Domains & domains) -> bool;
+        // and the split is not too large to make (see split_into_components). If so, the log
+        // of its number of possible footprints.
+        auto worth_splitting(const Domains & domains) -> std::optional<double>;
         std::unique_ptr<SplitScreen> _split_screen;
 
         auto split_into_components(
             HomomorphismAssignments & assignments,
             const Domains & domains,
+            unsigned branch_v,
             unsigned long long & nodes,
             unsigned long long & propagations,
             loooong & solution_count,
@@ -254,6 +291,13 @@ namespace gss::innards
         // Build a counting statement as the search goes, and prove it, instead of logging each
         // solution. After a complete search, statement_entries() is the root's.
         auto set_split_proof(SplitProof *) -> void;
+
+        // With splitting asked for, whether to split now. While it is off, the search does
+        // not split, and returns Restart at its first solution without counting or logging
+        // it. That is staging's first round: it can only refute, and a restart from it
+        // leaves nothing behind (splitting never records nogoods), so the second round,
+        // which splits, searches the whole tree from the start.
+        auto set_splitting(bool) -> void;
         auto statement_entries() const -> const StatementEntries &;
 
         // The nogood store is owned by the carried SolveState (sequential path) or

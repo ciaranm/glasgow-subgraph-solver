@@ -5,6 +5,9 @@
 #   - if there are no solutions, no statement is left, including one that was there before,
 #     however early the solver finds out;
 #   - a limit of 0 is refused;
+#   - with --split-table-limit as large as it can be, which is no limit, a split abandoned for
+#     another reason still leaves nothing in the statement;
+#   - a statement that could not be written in full is an error;
 #   - count_statement says so if it is given a graph that the statement is not about.
 #
 # split_proof_sweep.bash checks the proofs for patterns with no vertices.
@@ -69,6 +72,26 @@ done
 
 "${solver}" --count-solutions --split-components 0 --noninjective --format lad "${workdir}/two.lad" "${workdir}/three.lad" 2>&1 |
     grep -q 'needs a limit of at least 1' || fail "--split-components 0 was not refused"
+
+# the same splits are abandoned under either limit, so the statements are the same
+split="$(dirname "$0")/split"
+for limit in 18446744073709551615 1000000000; do
+    "${solver}" --count-solutions --no-clique-detection --split-components 1 --split-table-limit "${limit}" \
+        --split-pair-limit 3 --split-waste-percent 100 --split-statement "${workdir}/limit_${limit}.stmt" \
+        --format lad "${split}/or_or_clash_2_pattern.lad" "${split}/or_or_clash_2_target.lad" 2>&1 |
+        grep -q '^split_abandoned = [1-9]' || fail "--split-table-limit ${limit}: no split was abandoned"
+done
+cmp "${workdir}/limit_18446744073709551615.stmt" "${workdir}/limit_1000000000.stmt" ||
+    fail "the largest --split-table-limit leaves something behind"
+
+if [ -w /dev/full ]; then
+    # by a link, because the solver removes a statement it did not finish
+    ln -sf /dev/full "${workdir}/full.stmt"
+    "${solver}" --count-solutions --split-components 1000 --split-statement "${workdir}/full.stmt" \
+        --format lad "${workdir}/edge.lad" "${workdir}/edge.lad" > "${workdir}/full.out" 2>&1 &&
+        fail "a statement that could not be written was not an error"
+    grep -q 'Error writing counting statement' "${workdir}/full.out" || fail "no message for a statement that could not be written"
+fi
 
 count edge edge > /dev/null
 for option in pattern target; do
