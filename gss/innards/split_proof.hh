@@ -6,6 +6,7 @@
 #include <list>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -80,18 +81,51 @@ namespace gss::innards
         // the same arguments.
         auto distinct(const std::vector<int> & vertices, const std::vector<int> & values) -> int;
 
+        // Hints for a RUP: lines and labels such that unit propagation over them alone
+        // reaches a contradiction. VeriPB uses nothing else, so a missing one is an error,
+        // not a slow step. Without hints, a RUP propagates over the whole database, which
+        // finds what it needs, but can take a long time once the database is large. Each
+        // function giving hints gives none if it does not have everything they need.
+        using Hints = std::optional<std::vector<std::string>>;
+
         // At level 0, for each vertex, that if the premises (negated literals, as for rup)
         // all fail, it is at one of these values, as the distinct node for these
         // arguments, which must exist, needs. Each must follow by unit propagation. Returns
-        // the lines, for forgetting.
+        // the lines, for forgetting. With hints, they must make every value of each vertex
+        // other than these false over x, given the premises: the vertex's at-least-one row
+        // does the rest.
         auto distinct_lemmas(const std::vector<std::string> & premises, const std::vector<int> & vertices,
-            const std::vector<int> & values) -> std::vector<long>;
+            const std::vector<int> & values, const Hints & hints = std::nullopt) -> std::vector<long>;
 
         // At level 0, that the premises cannot all fail, because then each of these
         // vertices, which are more than the values, would be at one of the values, which
-        // must follow by unit propagation. Returns the lines, the conclusion last.
+        // must follow by unit propagation. Returns the lines, the conclusion last. Hints as
+        // for distinct_lemmas.
         auto distinct_impossible(const std::vector<std::string> & premises, const std::vector<int> & vertices,
-            const std::vector<int> & values) -> std::vector<long>;
+            const std::vector<int> & values, const Hints & hints = std::nullopt) -> std::vector<long>;
+
+        // Hints for using an assumption: with it, none of its excluded assignments is made.
+        auto assumption_hints(const std::string & name) const -> Hints;
+
+        // Hints that with this assumption, another holds, which excludes no more.
+        auto follows_assumption_hints(const std::string & name, const std::string & other) const -> Hints;
+
+        // Hints that, with this node's gate, each vertex at a value in its footprint is at it
+        // over x, and so, by injectivity, no other vertex is. None needed for -1, the node
+        // that is true.
+        auto footprint_hints(int node, const std::vector<unsigned> & vertices, std::span<const int> key) const -> Hints;
+
+        // Hints that two nodes' gates cannot both hold, because one puts v at t, the other
+        // puts w at t, and injectivity.
+        auto clash_hints(int a, int v, int b, int w, int t) const -> Hints;
+
+        // The row that says that a node's gate holds if its definition does: if every child
+        // of an and does, if any child of an or does.
+        auto gate_from_children(int node) const -> long;
+
+        // Hints that this distinct node, which must exist, holds if its in-set sub-gates do:
+        // its gate's row, and the facts that its at-most-one sub-gates hold.
+        auto distinct_hints(const std::vector<int> & vertices, const std::vector<int> & values) const -> Hints;
 
         auto gate(int node) const -> std::string;
         auto statement_variable(int v, int t) const -> std::string;
@@ -101,7 +135,7 @@ namespace gss::innards
         auto assumption(const std::vector<std::pair<int, int>> & excluded) -> std::string;
 
         // "rup <literals> >= 1", at the current level or at level 0, returning its line.
-        auto rup(const std::vector<std::string> & literals, bool at_level_zero) -> long;
+        auto rup(const std::vector<std::string> & literals, bool at_level_zero, const Hints & hints = std::nullopt) -> long;
 
         // For each (node, pattern vertex, target vertex), derive that the node's gate puts
         // the vertex there, which must hold of every cube below the node.
