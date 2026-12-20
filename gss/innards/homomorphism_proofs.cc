@@ -18,6 +18,7 @@ using namespace gss;
 using namespace gss::innards;
 
 using std::make_optional;
+using std::make_shared;
 using std::make_unique;
 using std::map;
 using std::move;
@@ -539,6 +540,35 @@ auto HomomorphismProofs::prove_exact_path_graphs(const ProcessedGraphsData & gra
 
     std::set<std::pair<int, int>> covered;
 
+    // What a lazy supplemental needs to know about its target vertex depends only on the
+    // slot and t, not on the pattern edge, so it is built once per (slot, t) and shared by
+    // every pattern edge's closure. Copying it into each closure took memory proportional to
+    // pattern edges times target vertices times target neighbourhoods (200 GB on a
+    // 270-vertex pattern against a 300-vertex target).
+    struct TargetData
+    {
+        vector<int> n_t, d_n_t;
+        vector<pair<int, vector<int>>> two_away_from_t;
+    };
+    map<pair<unsigned, unsigned>, shared_ptr<const TargetData>> target_data;
+    auto target_data_for = [&](unsigned slot, unsigned t) -> shared_ptr<const TargetData> {
+        auto & d = target_data[pair{slot, t}];
+        if (! d) {
+            auto n = make_shared<TargetData>();
+            const auto & n_t_row = graphs.target_graph_rows[t * max_graphs + 0];
+            const auto & nd_t = graphs.target_graph_rows[t * max_graphs + slot];
+            n->n_t.assign(n_t_row.begin(), n_t_row.end());
+            n->d_n_t.assign(nd_t.begin(), nd_t.end());
+            for (auto w : graphs.target_graph_rows[t * max_graphs + exact_path_1_slot]) {
+                auto n_t_w = graphs.target_graph_rows[w * max_graphs + 0];
+                n_t_w &= n_t_row;
+                n->two_away_from_t.emplace_back(int(w), vector<int>(n_t_w.begin(), n_t_w.end()));
+            }
+            d = move(n);
+        }
+        return d;
+    };
+
     for (unsigned p = 0; p < pattern_size; ++p) {
         for (unsigned q = 0; q < pattern_size; ++q) {
             if (p == q)
@@ -574,22 +604,13 @@ auto HomomorphismProofs::prove_exact_path_graphs(const ProcessedGraphsData & gra
                         break;
                 }
 
+                auto shared_between = make_shared<const vector<int>>(move(between_p_and_q));
                 for (unsigned t = 0; t < target_size; ++t) {
-                    const auto & n_t_row = graphs.target_graph_rows[t * max_graphs + 0];
-                    const auto & nd_t = graphs.target_graph_rows[t * max_graphs + slot];
-                    vector<int> n_t(n_t_row.begin(), n_t_row.end()), d_n_t(nd_t.begin(), nd_t.end());
-
-                    vector<pair<int, vector<int>>> two_away_from_t;
-                    for (auto w : graphs.target_graph_rows[t * max_graphs + exact_path_1_slot]) {
-                        auto n_t_w = graphs.target_graph_rows[w * max_graphs + 0];
-                        n_t_w &= n_t_row;
-                        two_away_from_t.emplace_back(int(w), vector<int>(n_t_w.begin(), n_t_w.end()));
-                    }
-
+                    auto data = target_data_for(slot, t);
                     int slot_i = int(slot), p_i = int(p), q_i = int(q), t_i = int(t);
                     register_supplemental(std::tuple<long, long, long, long>{slot_i, p_i, q_i, t_i}, p_i, t_i,
-                        [this, slot_i, p_i, q_i, t_i, between_p_and_q, n_t, two_away_from_t, d_n_t]() {
-                            emit_exact_path_graph(slot_i, p_i, q_i, between_p_and_q, t_i, n_t, two_away_from_t, d_n_t);
+                        [this, slot_i, p_i, q_i, t_i, shared_between, data]() {
+                            emit_exact_path_graph(slot_i, p_i, q_i, *shared_between, t_i, data->n_t, data->two_away_from_t, data->d_n_t);
                         });
                 }
             }
@@ -716,6 +737,38 @@ auto HomomorphismProofs::prove_distance3_graphs(const ProcessedGraphsData & grap
     const unsigned pattern_size = _pattern_names.size();
     const unsigned target_size = _target_names.size();
 
+    // the vertices within distance 1, 2 and 3 of t depend only on t, so they are built once
+    // per t and shared by every pattern edge's closure (see prove_exact_path_graphs).
+    struct TargetData
+    {
+        vector<int> d1_from_t, d2_from_t, d3_from_t;
+    };
+    vector<shared_ptr<const TargetData>> target_data(target_size);
+    auto target_data_for = [&](unsigned t) -> shared_ptr<const TargetData> {
+        if (! target_data[t]) {
+            auto n = make_shared<TargetData>();
+            set<int> d2_from_t_set, d3_from_t_set;
+            auto n_t = graphs.target_graph_rows[t * max_graphs + 0];
+            n_t.set(t);
+            for (auto v : n_t) {
+                n->d1_from_t.push_back(int(v));
+                auto n_v = graphs.target_graph_rows[v * max_graphs + 0];
+                n_v.set(v);
+                for (auto w : n_v) {
+                    d2_from_t_set.insert(int(w));
+                    auto n_w = graphs.target_graph_rows[w * max_graphs + 0];
+                    n_w.set(w);
+                    for (auto x : n_w)
+                        d3_from_t_set.insert(int(x));
+                }
+            }
+            n->d2_from_t.assign(d2_from_t_set.begin(), d2_from_t_set.end());
+            n->d3_from_t.assign(d3_from_t_set.begin(), d3_from_t_set.end());
+            target_data[t] = move(n);
+        }
+        return target_data[t];
+    };
+
     for (unsigned p = 0; p < pattern_size; ++p) {
         for (unsigned q = 0; q < pattern_size; ++q) {
             // only do this if they're actually adjacent
@@ -777,38 +830,19 @@ auto HomomorphismProofs::prove_distance3_graphs(const ProcessedGraphsData & grap
             }
 
             for (unsigned t = 0; t < target_size; ++t) {
-                vector<int> d1_from_t, d2_from_t, d3_from_t;
-                set<int> d2_from_t_set, d3_from_t_set;
-                auto n_t = graphs.target_graph_rows[t * max_graphs + 0];
-                n_t.set(t);
-                for (auto v : n_t) {
-                    d1_from_t.push_back(int(v));
-                    auto n_v = graphs.target_graph_rows[v * max_graphs + 0];
-                    n_v.set(v);
-                    for (auto w : n_v) {
-                        d2_from_t_set.insert(int(w));
-                        auto n_w = graphs.target_graph_rows[w * max_graphs + 0];
-                        n_w.set(w);
-                        for (auto x : n_w)
-                            d3_from_t_set.insert(int(x));
-                    }
-                }
-
-                d2_from_t.assign(d2_from_t_set.begin(), d2_from_t_set.end());
-                d3_from_t.assign(d3_from_t_set.begin(), d3_from_t_set.end());
-
+                auto data = target_data_for(t);
                 int slot_i = int(slot), p_i = int(p), q_i = int(q), t_i = int(t);
                 bool adj = actually_adjacent;
                 int path1 = path_from_p_to_q_1.value_or(-1);
                 optional<int> path2 = path_from_p_to_q_2;
                 register_supplemental(std::tuple<long, long, long, long>{slot_i, p_i, q_i, t_i}, p_i, t_i,
-                    [this, slot_i, p_i, q_i, t_i, adj, path1, path2, d1_from_t, d2_from_t, d3_from_t]() {
+                    [this, slot_i, p_i, q_i, t_i, adj, path1, path2, data]() {
                         if (adj)
-                            emit_distance3_graph_distance_1(slot_i, p_i, q_i, t_i, d3_from_t);
+                            emit_distance3_graph_distance_1(slot_i, p_i, q_i, t_i, data->d3_from_t);
                         else if (path2)
-                            emit_distance3_graph(slot_i, p_i, q_i, path1, *path2, t_i, d1_from_t, d2_from_t, d3_from_t);
+                            emit_distance3_graph(slot_i, p_i, q_i, path1, *path2, t_i, data->d1_from_t, data->d2_from_t, data->d3_from_t);
                         else
-                            emit_distance3_graph_distance_2(slot_i, p_i, q_i, path1, t_i, d1_from_t, d2_from_t, d3_from_t);
+                            emit_distance3_graph_distance_2(slot_i, p_i, q_i, path1, t_i, data->d1_from_t, data->d2_from_t, data->d3_from_t);
                     });
             }
         }
@@ -837,6 +871,9 @@ auto HomomorphismProofs::prove_extra_shape(const ProcessedGraphsData & graphs, u
     const unsigned pattern_size = _pattern_names.size();
     const unsigned target_size = _target_names.size();
 
+    // t's row in the shape graph, built once per t and shared (see prove_exact_path_graphs)
+    vector<shared_ptr<const vector<int>>> target_rows(target_size);
+
     for (unsigned p = 0; p < pattern_size; ++p) {
         for (unsigned q = 0; q < pattern_size; ++q) {
             // only do this if they're actually adjacent
@@ -844,12 +881,15 @@ auto HomomorphismProofs::prove_extra_shape(const ProcessedGraphsData & graphs, u
                 continue;
 
             for (unsigned t = 0; t < target_size; ++t) {
-                const auto & n_t_row = graphs.target_graph_rows[t * max_graphs + slot];
-                vector<int> n_t(n_t_row.begin(), n_t_row.end());
+                if (! target_rows[t]) {
+                    const auto & n_t_row = graphs.target_graph_rows[t * max_graphs + slot];
+                    target_rows[t] = make_shared<const vector<int>>(n_t_row.begin(), n_t_row.end());
+                }
+                auto n_t = target_rows[t];
                 int slot_i = int(slot), p_i = int(p), q_i = int(q), t_i = int(t);
                 register_supplemental(std::tuple<long, long, long, long>{slot_i, p_i, q_i, t_i}, p_i, t_i,
                     [this, slot_i, p_i, q_i, t_i, n_t]() {
-                        emit_shape_graph(slot_i, p_i, q_i, t_i, n_t);
+                        emit_shape_graph(slot_i, p_i, q_i, t_i, *n_t);
                     });
             }
         }
