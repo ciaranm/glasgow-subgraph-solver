@@ -629,11 +629,17 @@ At the end, the proof does the following:
    headed by one, and every injectivity pair with one, immediate. The other adjacency rows
    each follow from the root. Injectivity goes a pair at a time, for the vertices that
    some solution puts at that value, then summed into the at-most-ones. Both of these are
-   hinted RUPs (`RowRefuter`): for each `or` with many children, and each pattern vertex and
-   value, a lemma says which of the children can put the vertex there, and the hints for a
-   row then only go through those. A row that would need too many hints is left to an
-   unhinted RUP. It then swaps the `x`
-   variables for the statement's `y` in the preserved set.
+   hinted RUPs (`RowRefuter`): for an `or` with many children, and a pattern vertex and value,
+   a lemma says which of the children can put the vertex there, and the hints for a row then
+   only go through those. Each lemma is derived when a row first reaches its `or` for that
+   vertex and value, because deriving them all can be far more than the rows ever use: on
+   gen-s3-LV-g105, whose statement has 3 × 10⁷ nodes, that was over 10⁸ lemmas, and past 27 GB
+   of proof and 60 GB of memory before the third of its nine vertices. The rows are taken a
+   pattern vertex at a time, so that the analysis of which values each node can give a vertex,
+   which writes nothing, is held for one vertex at once; the lemmas themselves, and their hints,
+   are kept until they are deleted at the end. A row that would need too many hints is left to
+   an unhinted RUP. It then swaps the `x` variables for the statement's `y` in the preserved
+   set.
 2. **Activity and tags.** It defines activity and tags from the gates, top down, and adds
    them to the preserved set:
    - the root is active when its gate holds;

@@ -938,9 +938,11 @@ namespace
     // Finds, for a row of the input, the gates' rows that show it follows from the root: given
     // that p is at t, and that q is somewhere the row does not allow, every way of satisfying
     // the statement is ruled out. Checking a row by propagating from the root visits the whole
-    // statement every time, and there are many rows. Instead, for each or with many children,
-    // and each p and t, one lemma says which few of its children put p at t, and after that
-    // each row only has to look at those.
+    // statement every time, and there are many rows. Instead, for an or with many children,
+    // and some p and t, one lemma says which few of its children put p at t, and after that
+    // each row only has to look at those. Each lemma is derived when a row first reaches its
+    // or for that p and t: deriving them all, for every or and every value, can be far more
+    // than the rows ever use (over 10^8 lemmas, on a statement of 3 * 10^7 nodes).
     class RowRefuter
     {
     public:
@@ -961,12 +963,29 @@ namespace
         int _root;
         long _root_line;
 
+        // For the pattern vertex last analysed (see analyse): whether each node is below the
+        // root, and whether it says anything about the vertex, which values it can give it,
+        // and for an and or a distinct, which child or position says it.
+        int _analysed = -1;
+        vector<char> _live, _says;
+        vector<vector<int>> _values;
+        vector<int> _teller;
+
+        // For that vertex, by or and value: the lemma, or 0 if too few children are ruled out
+        // for one to be worth it, and the children that it leaves.
         struct Survivors
         {
             long line;
             vector<int> children;
         };
-        map<tuple<int, int, int>, Survivors> _survivors;
+        map<pair<int, int>, Survivors> _survivors;
+
+        // For that vertex, by node: the lemma that its gate puts the vertex at one of the
+        // values it can give it.
+        map<int, long> _at_one_of;
+
+        // lemmas derived during the current hints_for, to go into the core when it is done
+        vector<long> _fresh;
 
         // the row being refuted: p is at t, and q is either at t too, or at none of permitted
         int _p = 0, _t = 0, _q = 0;
@@ -1004,10 +1023,71 @@ namespace
             return _permitted ? (*_permitted)[value] : value != _t;
         }
 
-        auto children_to_refute(int n) const -> const vector<int> &
+        auto derive(const string & row, vector<long> hints) -> long
         {
-            auto s = _survivors.find({n, _p, _t});
-            return s == _survivors.end() ? _statement.nodes[n].children : s->second.children;
+            auto line = _proof.emit_proof_line("rup " + row + " >= 1 : ~" + ids(hints) + " ;");
+            lemmas_and_hints.emplace_back(line, move(hints));
+            _fresh.push_back(line);
+            return line;
+        }
+
+        // A child's gate implies that p is at one of the values it can give it.
+        auto at_one_of_row(int c) -> long
+        {
+            auto & nodes = _statement.nodes;
+            if (nodes[c].kind == CountingNodeKind::Cube)
+                return _forward[c];
+            auto [where, inserted] = _at_one_of.emplace(c, 0);
+            if (inserted) {
+                vector<long> hints;
+                std::set<int> seen;
+                std::function<auto(int)->void> collect = [&](int n) {
+                    if (! seen.insert(n).second)
+                        return;
+                    switch (nodes[n].kind) {
+                    case CountingNodeKind::Cube: break;
+                    case CountingNodeKind::Distinct: hints.push_back(_sub_gate_forward(n, _teller[n])); break;
+                    case CountingNodeKind::And: collect(_teller[n]); break;
+                    case CountingNodeKind::Or:
+                        for (auto & d : nodes[n].children)
+                            collect(d);
+                        break;
+                    }
+                    hints.push_back(_forward[n]);
+                };
+                collect(c);
+                string row = "1 ~" + g(c);
+                for (auto & u : _values[c])
+                    row += " 1 " + y(_analysed, u);
+                where->second = derive(row, move(hints));
+            }
+            return where->second;
+        }
+
+        // The children of or n that might put p at t, deriving the lemma that says so the
+        // first time it is asked for, if it is worth one.
+        auto children_to_refute(int n) -> const vector<int> &
+        {
+            auto & children = _statement.nodes[n].children;
+            if (std::ssize(children) < worth_a_lemma || ! _says[n] || ! std::ranges::binary_search(_values[n], _t))
+                return children;
+            auto [where, inserted] = _survivors.try_emplace(pair{n, _t}, Survivors{0, {}});
+            if (inserted) {
+                vector<int> survive, out;
+                for (auto & c : children)
+                    (std::ranges::binary_search(_values[c], _t) ? survive : out).push_back(c);
+                if (std::ssize(out) >= worth_a_lemma) {
+                    vector<long> hints{_y_at_most_one[_p]};
+                    for (auto & c : out)
+                        hints.push_back(at_one_of_row(c));
+                    hints.push_back(_forward[n]);
+                    string row = "1 ~" + g(n) + " 1 ~" + y(_p, _t);
+                    for (auto & c : survive)
+                        row += " 1 " + g(c);
+                    where->second = Survivors{derive(row, move(hints)), move(survive)};
+                }
+            }
+            return where->second.line ? where->second.children : children;
         }
 
         auto refuted(int n) -> bool
@@ -1101,7 +1181,7 @@ namespace
             case How::ByChildren:
                 for (auto & c : children_to_refute(n))
                     hint(c);
-                if (auto s = _survivors.find({n, _p, _t}); s != _survivors.end()) {
+                if (auto s = _survivors.find(pair{n, _t}); s != _survivors.end() && s->second.line) {
                     _hints.push_back(s->second.line);
                     return;
                 }
@@ -1132,131 +1212,90 @@ namespace
         {
         }
 
-        // Derive, for each or below the root with enough children, and each value of p, the
-        // lemma that if the or's gate holds and p is at that value, then so does the gate of
-        // one of the children that can put it there.
-        auto derive_survivors(int p) -> void
+        // Find which values each node can give p, if it says anything about p, and for an
+        // and, which child says it. Children come before their parents. Nothing goes in the
+        // proof here: the lemmas are derived as the rows need them.
+        auto analyse(int p) -> void
         {
+            if (p == _analysed)
+                return;
+            _analysed = p;
+            _survivors.clear();
+            _at_one_of.clear();
+
             auto & nodes = _statement.nodes;
             int size = nodes.size();
+            if (_live.empty()) {
+                _live.assign(size, 0);
+                _live[_root] = 1;
+                for (int n = size - 1; n >= 0; --n)
+                    if (_live[n])
+                        for (auto & c : nodes[n].children)
+                            _live[c] = 1;
+            }
 
-            // Which values each node can give p, if it says anything about p, and for an and,
-            // which child says it. Children come before their parents.
-            vector<char> live(size, 0), says(size, 0);
-            vector<vector<int>> values(size);
-            vector<int> teller(size, -1);
-            live[_root] = 1;
-            for (int n = size - 1; n >= 0; --n)
-                if (live[n])
-                    for (auto & c : nodes[n].children)
-                        live[c] = 1;
+            _says.assign(size, 0);
+            _values.assign(size, {});
+            _teller.assign(size, -1);
             for (int n = 0; n < size; ++n) {
-                if (! live[n])
+                if (! _live[n])
                     continue;
                 auto & node = nodes[n];
                 switch (node.kind) {
                 case CountingNodeKind::Cube:
                     if (auto at = value_in_cube(node, p); at != -1) {
-                        says[n] = 1;
-                        values[n] = {at};
+                        _says[n] = 1;
+                        _values[n] = {at};
                     }
                     break;
                 case CountingNodeKind::Distinct:
                     if (auto where = std::ranges::find(node.variables, p); where != node.variables.end()) {
-                        says[n] = 1;
-                        values[n] = node.values;
-                        std::ranges::sort(values[n]);
-                        teller[n] = where - node.variables.begin();
+                        _says[n] = 1;
+                        _values[n] = node.values;
+                        std::ranges::sort(_values[n]);
+                        _teller[n] = where - node.variables.begin();
                     }
                     break;
                 case CountingNodeKind::And:
                     for (auto & c : node.children)
-                        if (says[c] && ! says[n]) {
-                            says[n] = 1;
-                            values[n] = values[c];
-                            teller[n] = c;
+                        if (_says[c] && ! _says[n]) {
+                            _says[n] = 1;
+                            _values[n] = _values[c];
+                            _teller[n] = c;
                         }
                     break;
                 case CountingNodeKind::Or:
-                    if (std::ranges::all_of(node.children, [&](int c) { return says[c]; })) {
-                        says[n] = 1;
+                    if (std::ranges::all_of(node.children, [&](int c) { return _says[c]; })) {
+                        _says[n] = 1;
                         for (auto & c : node.children)
-                            values[n].insert(values[n].end(), values[c].begin(), values[c].end());
-                        std::ranges::sort(values[n]);
-                        auto rest = std::ranges::unique(values[n]);
-                        values[n].erase(rest.begin(), rest.end());
+                            _values[n].insert(_values[n].end(), _values[c].begin(), _values[c].end());
+                        std::ranges::sort(_values[n]);
+                        auto rest = std::ranges::unique(_values[n]);
+                        _values[n].erase(rest.begin(), rest.end());
                     }
                     break;
                 }
             }
-
-            // A child's gate implies that p is at one of the values it can give it.
-            map<int, long> at_one_of;
-            vector<long> fresh;
-            auto derive = [&](const string & row, vector<long> hints) -> long {
-                auto line = _proof.emit_proof_line("rup " + row + " >= 1 : ~" + ids(hints) + " ;");
-                lemmas_and_hints.emplace_back(line, move(hints));
-                fresh.push_back(line);
-                return line;
-            };
-            auto at_one_of_row = [&](int c) -> long {
-                if (nodes[c].kind == CountingNodeKind::Cube)
-                    return _forward[c];
-                auto [where, inserted] = at_one_of.emplace(c, 0);
-                if (inserted) {
-                    vector<long> hints;
-                    std::set<int> seen;
-                    std::function<auto(int)->void> collect = [&](int n) {
-                        if (! seen.insert(n).second)
-                            return;
-                        switch (nodes[n].kind) {
-                        case CountingNodeKind::Cube: break;
-                        case CountingNodeKind::Distinct: hints.push_back(_sub_gate_forward(n, teller[n])); break;
-                        case CountingNodeKind::And: collect(teller[n]); break;
-                        case CountingNodeKind::Or:
-                            for (auto & d : nodes[n].children)
-                                collect(d);
-                            break;
-                        }
-                        hints.push_back(_forward[n]);
-                    };
-                    collect(c);
-                    string row = "1 ~" + g(c);
-                    for (auto & u : values[c])
-                        row += " 1 " + y(p, u);
-                    where->second = derive(row, move(hints));
-                }
-                return where->second;
-            };
-
-            for (int n = 0; n < size; ++n) {
-                auto & children = nodes[n].children;
-                if (! live[n] || nodes[n].kind != CountingNodeKind::Or || std::ssize(children) < worth_a_lemma || ! says[n])
-                    continue;
-                for (auto & t : values[n]) {
-                    vector<int> survive, out;
-                    for (auto & c : children)
-                        (std::ranges::binary_search(values[c], t) ? survive : out).push_back(c);
-                    if (std::ssize(out) < worth_a_lemma)
-                        continue;
-                    vector<long> hints{_y_at_most_one[p]};
-                    for (auto & c : out)
-                        hints.push_back(at_one_of_row(c));
-                    hints.push_back(_forward[n]);
-                    string row = "1 ~" + g(n) + " 1 ~" + y(p, t);
-                    for (auto & c : survive)
-                        row += " 1 " + g(c);
-                    auto line = derive(row, move(hints));
-                    _survivors.emplace(tuple{n, p, t}, Survivors{line, move(survive)});
-                }
-            }
-            if (! fresh.empty())
-                _proof.emit_proof_directive("core id" + ids(fresh) + " ;");
         }
 
         // The rows that rule out p being at t with q at t too, or if permitted is given, with
         // q at none of the values it marks, or nullopt if VeriPB is best left to find them.
+        // Any lemmas this derives go into the core before it returns, so that a deletion that
+        // follows can use them; so it must not be called inside a subproof. It is cheapest
+        // with the rows for one p together, since moving to another p analyses it afresh.
         auto hints_for(int p, int t, int q, const vector<char> * permitted) -> optional<string>
+        {
+            analyse(p);
+            auto result = find_hints(p, t, q, permitted);
+            if (! _fresh.empty()) {
+                _proof.emit_proof_directive("core id" + ids(_fresh) + " ;");
+                _fresh.clear();
+            }
+            return result;
+        }
+
+    private:
+        auto find_hints(int p, int t, int q, const vector<char> * permitted) -> optional<string>
         {
             _p = p;
             _t = t;
@@ -1359,14 +1398,22 @@ auto SplitProof::finish(int root) -> void
     // Every other adjacency row follows from the root: under the negated row, every cube that
     // puts its first vertex where the row says has its second vertex somewhere the row rules
     // out. The ones left to unhinted propagation go last, for the reason above.
+    // The refuter derives its lemmas as these need them, outside the subproofs, and works a
+    // pattern vertex at a time, so the rows go by their first vertex, and the injectivity
+    // pairs' hints are found here too, for later.
     RowRefuter refuter(proof, _imp->statement, _imp->forward, _imp->y_at_most_one, _imp->y_implies_x, _imp->x_implies_y, [&](int node, int position) { return _imp->sub_gates[_imp->distinct_sub_gates.at(node).at(position)].forward; }, root, root_line);
-    for (int p = 0; p < n; ++p)
-        refuter.derive_survivors(p);
+    vector<vector<const tuple<int, int, int, string> *>> rows_by_p(n);
+    for (auto & row : _imp->hom_proofs->model_adjacency_labels())
+        if (used[std::get<0>(row)].contains(std::get<1>(row)))
+            rows_by_p[std::get<0>(row)].push_back(&row);
+    // for (t, p, q) with p before q, both of them at t in some solution
+    map<tuple<long, int, int>, optional<string>> pair_hints;
 
     vector<string> unhinted;
     vector<char> permitted(_imp->target_size, 0);
-    for (auto & [p, t, q, label] : _imp->hom_proofs->model_adjacency_labels())
-        if (used[p].contains(t)) {
+    for (int first = 0; first < n; ++first) {
+        for (auto * row : rows_by_p[first]) {
+            auto & [p, t, q, label] = *row;
             auto & values = _imp->hom_proofs->model_adjacency_permitted(p, q, t);
             for (auto & u : values)
                 permitted[u] = 1;
@@ -1381,6 +1428,13 @@ auto SplitProof::finish(int root) -> void
             proof.emit_proof_line("rup >= 1 : -1" + *hints + " ;");
             proof.emit_proof_directive("qed : -1 ;");
         }
+
+        for (auto & [t, _] : proof.injectivity_labels())
+            if (used[first].contains(t))
+                for (int q = first + 1; q < n; ++q)
+                    if (used[q].contains(t))
+                        pair_hints.emplace(tuple{t, first, q}, refuter.hints_for(first, t, q, nullptr));
+    }
     for (auto & label : unhinted)
         proof.emit_proof_directive("del id " + label + " ;");
 
@@ -1415,7 +1469,7 @@ auto SplitProof::finish(int root) -> void
         auto pair_label = [&](int i, int j) { return "@sp" + to_string(t) + "_" + to_string(here[i]) + "_" + to_string(here[j]); };
         for (int i = 0; i < k_here; ++i)
             for (int j = i + 1; j < k_here; ++j) {
-                auto hints = refuter.hints_for(here[i], t, here[j], nullptr);
+                auto & hints = pair_hints.at(tuple{t, here[i], here[j]});
                 proof.emit_proof_line(pair_label(i, j) + " rup 1 ~" + x(here[i], t) + " 1 ~" + x(here[j], t) + " >= 1" +
                     (hints ? " : ~" + *hints : string{}) + " ;");
             }
