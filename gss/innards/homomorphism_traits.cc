@@ -57,7 +57,7 @@ auto gss::innards::might_have_watches(const HomomorphismParams & params) -> bool
     // decision, because of another component, but that are needed where the table is used
     // again and the decision was different: an undercount, which
     // test-instances/split_staged_nogood.bash shows. So splitting never records nogoods,
-    // and its staged first round gives up at its first solution instead (see
+    // and a staged first round that restarts takes back what it counted instead (see
     // HomomorphismSearcher::set_splitting), leaving the second round nothing to resume
     // from: it searches the whole tree. Restarts proper are refused when splitting, since
     // their nogoods also cut out solutions that have been counted (see "Restrictions and

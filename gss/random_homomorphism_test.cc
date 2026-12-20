@@ -300,8 +300,9 @@ TEST_CASE("random instances: solver enumeration matches the brute-force oracle")
                         CHECK(split_count.solution_count == int(expected.size()));
                         CHECK(split_count.complete);
 
-                        // Staged, the first round gives up at its first solution, so
-                        // whatever it found must not be counted twice or lost.
+                        // Staged, the first round counts solutions until its budget runs
+                        // out, and then takes them back, so whatever it found must not be
+                        // counted twice or lost.
                         params.staged = true;
                         auto staged_split_count = solve_homomorphism_problem(pattern, target, params);
                         CHECK(staged_split_count.solution_count == int(expected.size()));
@@ -537,7 +538,8 @@ TEST_CASE("random instances: splitting into components matches plain counting")
     mt19937 rng{0x5b1e};
 
     unsigned long long splits = 0, nested_splits = 0, clears = 0;
-    unsigned long long staged_concluded_early = 0, staged_went_on = 0, staged_abandoned = 0;
+    unsigned long long staged_concluded_early = 0, staged_concluded_with_solutions = 0, staged_went_on = 0,
+                       staged_abandoned = 0;
     unsigned long long tried = 0, tried_and_made = 0, abandoned = 0, abandoned_for_pairs = 0, known_too_large = 0, abandoned_for_work = 0;
     for (auto & family : all_families()) {
         for (int iter = 0; iter < 100; ++iter) {
@@ -579,10 +581,11 @@ TEST_CASE("random instances: splitting into components matches plain counting")
                 }
 
                 // Staged, with first rounds of one and of four backtracks. The first round
-                // does not split and gives up at its first solution, so it concludes only
-                // where there are none, and otherwise the second round splits from the
-                // start. Both must be seen, or this has tested only one of them. Then the same
-                // when the second round also abandons splits.
+                // does not split, and counts solutions against its budget: if it concludes,
+                // its count is the answer, and otherwise it takes back what it counted and the
+                // second round splits from the start. Both must be seen, and a first round
+                // that concludes with solutions, or this has tested only some of them. Then
+                // the same when the second round also abandons splits.
                 for (auto [budget, threshold, tables] : {
                          std::tuple{1u, ~0ull, std::optional<unsigned long long>{}},
                          std::tuple{4u, ~0ull, std::optional<unsigned long long>{}},
@@ -605,6 +608,7 @@ TEST_CASE("random instances: splitting into components matches plain counting")
                     CHECK(staged.complete);
                     auto rounds = stat(staged, "staged_rounds");
                     staged_concluded_early += (1 == rounds);
+                    staged_concluded_with_solutions += (1 == rounds && staged.solution_count > 0);
                     staged_went_on += (2 == rounds);
                     staged_abandoned += stat(staged, "split_abandoned");
                     params.staged = false;
@@ -657,6 +661,7 @@ TEST_CASE("random instances: splitting into components matches plain counting")
     CHECK(nested_splits > 100);
     CHECK(clears > 100);
     CHECK(staged_concluded_early > 500);
+    CHECK(staged_concluded_with_solutions > 0);
     CHECK(staged_went_on > 2000);
     CHECK(staged_abandoned > 500);
     INFO("tried " << tried << ", made " << tried_and_made << ", abandoned " << abandoned << ", for pairs " << abandoned_for_pairs << ", known " << known_too_large << ", for work " << abandoned_for_work);

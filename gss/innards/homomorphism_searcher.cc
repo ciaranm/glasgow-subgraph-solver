@@ -483,6 +483,11 @@ auto HomomorphismSearcher::statement_entries() const -> const StatementEntries &
     return _entries;
 }
 
+auto HomomorphismSearcher::forget_statement_entries() -> void
+{
+    _entries.clear();
+}
+
 auto HomomorphismSearcher::add_contributions(const HomomorphismAssignments & assignments, std::size_t assignments_size,
     std::map<vector<int>, vector<pair<int, int>>> & contributions) -> void
 {
@@ -701,12 +706,19 @@ auto HomomorphismSearcher::restarting_search(
             return SearchResult::SatisfiableButKeepGoing;
         }
 
-        // Staging's first round under splitting: give up here, before the solution is
-        // counted or logged, and let the second round find it again.
+        // Staging's first round under splitting counts its solutions without splitting, and
+        // each one uses up its budget as a backtrack does. When that runs out, give up here,
+        // before the solution is counted or logged: everything this round counted and wrote
+        // is then taken back (see solve_homomorphism_problem), and the second round finds it
+        // all again. A round that ends within its budget is the whole answer, and builds no
+        // supplemental graphs.
         if (params.split_components && ! _splitting) {
-            if (proof)
-                proof->back_up_to_top();
-            return SearchResult::Restart;
+            restarts_schedule.did_a_backtrack();
+            if (restarts_schedule.should_restart()) {
+                if (proof)
+                    proof->back_up_to_top();
+                return SearchResult::Restart;
+            }
         }
 
         if (_split_proof)

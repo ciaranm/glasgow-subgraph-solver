@@ -143,8 +143,8 @@ namespace gss::innards
         unsigned long long _splits = 0, _nested_splits = 0;
 
         // Whether search nodes may split, when splitting is asked for. Staging turns it off
-        // for its first round, which then gives up at its first solution rather than count
-        // it (see set_splitting).
+        // for its first round, which then counts solutions without splitting, against the
+        // round's budget, and gives up when that runs out (see set_splitting).
         bool _splitting = false;
 
         // When splitting, search nodes whose last unassigned vertex was counted directly.
@@ -293,12 +293,15 @@ namespace gss::innards
         auto set_split_proof(SplitProof *) -> void;
 
         // With splitting asked for, whether to split now. While it is off, the search does
-        // not split, and returns Restart at its first solution without counting or logging
-        // it. That is staging's first round: it can only refute, and a restart from it
-        // leaves nothing behind (splitting never records nogoods), so the second round,
+        // not split, and counts each solution as a backtrack against the round's schedule,
+        // returning Restart, without counting or logging the solution, if that runs out.
+        // That is staging's first round. A restart from it records no nogoods (splitting
+        // never does), and the caller takes back what it counted and wrote (with
+        // forget_statement_entries, and SplitProof's tentative work), so the second round,
         // which splits, searches the whole tree from the start.
         auto set_splitting(bool) -> void;
         auto statement_entries() const -> const StatementEntries &;
+        auto forget_statement_entries() -> void;
 
         // The nogood store is owned by the carried SolveState (sequential path) or
         // by a per-thread vector (threaded path), not by the searcher, so that
