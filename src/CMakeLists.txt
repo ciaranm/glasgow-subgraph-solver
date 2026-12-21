@@ -106,6 +106,47 @@ if(VERIPB_EXECUTABLE)
     gss_add_proof_test(proof_unsat_loopless_induced ${SUB_MIN}
         --induced ${GSS_INSTANCES}/c3.csv ${GSS_INSTANCES}/trident.csv)
 
+    # --- Directed instances ---
+    # Each of these failed to verify, or crashed, on a directed graph: the OPB had rows only
+    # for out-edges, and the supplemental-graph derivations assumed symmetric adjacency.
+    # an exact-path graph's diagonal from a two-cycle (#129)
+    gss_add_proof_test(proof_directed_two_cycle ${SUB} --format csv
+        ${GSS_INSTANCES}/directed/two_cycle_pattern.csv ${GSS_INSTANCES}/directed/two_cycle_target.csv)
+    # an exact path through an in-edge (#129)
+    gss_add_proof_test(proof_directed_in_edge_path ${SUB} --format csv
+        ${GSS_INSTANCES}/directed/in_edge_path_pattern.csv ${GSS_INSTANCES}/directed/in_edge_path_target.csv)
+    # propagation through an in-edge, which needs the in-edge rows (#129)
+    gss_add_proof_test(proof_directed_in_edge_rows ${SUB} --format csv --no-supplementals --noninjective --count-solutions
+        ${GSS_INSTANCES}/directed/in_edge_rows_pattern.csv ${GSS_INSTANCES}/directed/in_edge_rows_target.csv)
+    # locally injective exact paths, which crashed (#130)
+    gss_add_proof_test(proof_directed_li_d ${SUB} --format csv --locally-injective
+        ${GSS_INSTANCES}/directed/li_d_pattern.csv ${GSS_INSTANCES}/directed/li_d_target.csv)
+    gss_add_proof_test(proof_directed_li_e ${SUB} --format csv --locally-injective --induced
+        ${GSS_INSTANCES}/directed/li_e_pattern.csv ${GSS_INSTANCES}/directed/li_e_target.csv)
+    gss_add_proof_test(proof_directed_li_f ${SUB} --format csv --locally-injective --count-solutions
+        ${GSS_INSTANCES}/directed/li_f_pattern.csv ${GSS_INSTANCES}/directed/li_f_target.csv)
+    gss_add_proof_test(proof_directed_li_g ${SUB} --format csv --locally-injective --induced --count-solutions
+        ${GSS_INSTANCES}/directed/li_g_pattern.csv ${GSS_INSTANCES}/directed/li_g_target.csv)
+    # a forward check that needs a supplemental row read backwards
+    gss_add_proof_test(proof_directed_transposed_rows ${SUB} --format csv --count-solutions
+        ${GSS_INSTANCES}/directed/transposed_rows_pattern.csv ${GSS_INSTANCES}/directed/transposed_rows_target.csv)
+    # distance-3 paths, which follow arcs forwards (#74)
+    gss_add_proof_test(proof_directed_distance3_paths ${SUB} --format csv --distance3 --count-solutions
+        ${GSS_INSTANCES}/directed/distance3_paths_pattern.csv ${GSS_INSTANCES}/directed/distance3_paths_target.csv)
+    # a distance-3 diagonal from a three-cycle
+    gss_add_proof_test(proof_directed_distance3_three_cycle ${SUB} --format csv --distance3
+        ${GSS_INSTANCES}/directed/distance3_three_cycle_pattern.csv ${GSS_INSTANCES}/directed/distance3_three_cycle_target.csv)
+    # the clique colour bound, where an arc either way is an edge
+    gss_add_proof_test(proof_directed_clique_non_edges ${SUB} --format csv --cliques --count-solutions
+        ${GSS_INSTANCES}/directed/clique_non_edges_pattern.csv ${GSS_INSTANCES}/directed/clique_non_edges_target.csv)
+    # the colour bound on a supplemental graph, whose rows are emitted lazily
+    gss_add_proof_test(proof_directed_clique_supplementals ${SUB} --format csv --cliques --cliques-on-supplementals --count-solutions
+        ${GSS_INSTANCES}/directed/clique_supplementals_pattern.csv ${GSS_INSTANCES}/directed/clique_supplementals_target.csv)
+    # Undirected, the same lazy emission: the colour bound on a supplemental graph cited
+    # rows that had not been emitted yet.
+    gss_add_proof_test(proof_clique_supplementals_lazy ${SUB} --format csv --cliques --cliques-on-supplementals
+        ${GSS_INSTANCES}/clique_supplementals_lazy_pattern.csv ${GSS_INSTANCES}/clique_supplementals_lazy_target.csv)
+
     # --- Solution and enumeration proofs ---
     # A preserved set is declared in the OPB and every solution is logged with the
     # solx rule at the top proof level (so it survives backtracking deletions).

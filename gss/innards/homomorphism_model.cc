@@ -378,10 +378,57 @@ auto HomomorphismModel::_check_degree_compatibility(
     if (! degree_and_nds_are_preserved(_imp->params, _imp->graphs.has_loops))
         return true;
 
+    // A supplemental graph can put p in its own row and not t in its own, and a degree or
+    // NDS pigeonhole over p's row then has p left over with nowhere to go. On an undirected
+    // pattern the original graph's degrees rule such a pair out first, but on a directed one
+    // the diagonal counts two-cycles, so prove that directly if there are enough of them.
+    auto proved_by_cycles = [&](unsigned g) -> bool {
+        if (g == 0 || ! pattern_graph_row(g, p).test(p) || target_graph_row(g, t).test(t))
+            return false;
+        auto cycles = [&](const SVOBitset & out, const SVOBitset & in, int v) {
+            auto row = out;
+            row &= in;
+            row.reset(v);
+            return vector<int>(row.begin(), row.end());
+        };
+        auto bs = cycles(pattern_graph_row(0, p), _imp->graphs.directed ? pattern_in_neighbour_row(p) : pattern_graph_row(0, p), p);
+        auto zs = cycles(_imp->graphs.directed ? forward_target_graph_row(t) : target_graph_row(0, t),
+            _imp->graphs.directed ? reverse_target_graph_row(t) : target_graph_row(0, t), t);
+        if (bs.size() > zs.size()) {
+            _imp->proofs->incompatible_by_cycles(g, p, t, bs, zs);
+            return true;
+        }
+
+        // a distance-3 row's diagonal can also come from a three-cycle, which is enough when
+        // t is on no closed walk of length three (and so neither has a loop nor any two-cycle)
+        if (! _imp->graphs.directed || target_has_loop(t))
+            return false;
+        auto us = forward_target_graph_row(t);
+        for (auto u : us) {
+            auto both = forward_target_graph_row(u);
+            both &= reverse_target_graph_row(t);
+            if (both.any())
+                return false;
+        }
+        for (auto a : pattern_graph_row(0, p)) {
+            if (int(a) == p)
+                continue;
+            auto bs3 = pattern_graph_row(0, a);
+            bs3 &= pattern_in_neighbour_row(p);
+            bs3.reset(p);
+            bs3.reset(a);
+            if (bs3.any()) {
+                _imp->proofs->incompatible_by_three_cycle(g, p, t, int(a), int(*bs3.begin()), vector<int>(us.begin(), us.end()));
+                return true;
+            }
+        }
+        return false;
+    };
+
     for (unsigned g = 0; g < graphs_to_consider; ++g) {
         if (target_degree(g, t) < pattern_degree(g, p)) {
             // not ok, degrees differ
-            if (_imp->proof) {
+            if (_imp->proof && ! proved_by_cycles(g)) {
                 // get the actual neighbours of p and t, in their original terms
                 vector<int> n_p, n_t;
 
@@ -431,7 +478,7 @@ auto HomomorphismModel::_check_degree_compatibility(
     for (unsigned g = 0; g < graphs_to_consider; ++g) {
         for (unsigned x = 0; x < patterns_ndss.at(g).at(p).size(); ++x) {
             if (targets_ndss.at(g).at(t)->at(x) < patterns_ndss.at(g).at(p).at(x)) {
-                if (_imp->proof) {
+                if (_imp->proof && ! proved_by_cycles(g)) {
                     vector<int> p_subsequence, t_subsequence, t_remaining;
 
                     // need to know the NDS together with the actual vertices. The degrees

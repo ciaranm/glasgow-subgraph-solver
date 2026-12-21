@@ -22,11 +22,33 @@ namespace gss::innards
     // transiently-derived one), and its permitted target set (needed to cancel a self-loop
     // term). Keyed entirely by index, not name. Owned by the middle layer -- every derivation
     // that reads or writes it lives here now (the generic Proof no longer touches it).
+    //
+    // On a directed pattern a graph's rows are not symmetric, and a row (g, p, q, t) saying
+    // "p maps to t implies q maps into T_g(t)" has a transposed counterpart, "q maps to t
+    // implies p maps to some u with t in T_g(u)", keyed (transposed(g), q, p, t). The model
+    // holds the original graph's (g = 0) transposed rows, the in-edge rows "p maps to t implies
+    // its in-neighbour q maps to an in-neighbour of t" (and, induced, their non-edge
+    // counterparts); the supplemental graphs' are derived like their forward rows.
     struct AdjacencyProofLines
     {
+        static constexpr auto transposed(long g) -> long
+        {
+            return -1 - g;
+        }
+        static constexpr long in_edge_slot = -1; // transposed(0)
+
         std::map<std::tuple<long, long, long, long>, std::string> labels;
         std::map<std::tuple<long, long, long, long>, long> ids;
         std::map<std::tuple<long, long, long, long>, std::vector<long>> permitted;
+    };
+
+    // An adjacency row of the OPB model: "p maps to t implies q maps to one of the permitted
+    // values", with the slot it is keyed under (0, or in_edge_slot for an in-edge row).
+    struct ModelAdjacencyRow
+    {
+        int p, t, q;
+        long slot;
+        std::string label;
     };
 
     // The "solver-proofs" middle layer for the homomorphism solver. It owns the mapping
@@ -56,11 +78,15 @@ namespace gss::innards
         bool _locally_injective = false;
         std::map<std::pair<int, int>, std::string> _locally_injective_constraints;
 
+        // Whether the pattern is directed, so that the model has in-edge rows (keyed under
+        // AdjacencyProofLines::in_edge_slot) and the exact-path graphs count directed walks.
+        bool _directed = false;
+
         // Whether the model carries the global injectivity constraints, which the
         // loop-cancelled adjacency derivations rely on.
         bool _injective = false;
-        // The labels of the adjacency constraints emit_model wrote.
-        std::vector<std::tuple<int, int, int, std::string>> _model_adjacency_labels;
+        // The adjacency constraints emit_model wrote.
+        std::vector<ModelAdjacencyRow> _model_adjacency_labels;
 
         // For each pattern edge (p,q) whose supplemental adjacency constraint was emitted
         // under subsumption elision, the slot whose (strongest) constraint we kept. Used to
@@ -116,24 +142,31 @@ namespace gss::innards
         // it (with its permitted set) in the shared adjacency cache. The model-emission analogue
         // of Proof::create_adjacency_constraint, which is kept for the clique / common-subgraph
         // solvers; this is the homomorphism solver's own path.
-        auto emit_adjacency_constraint(int p, int q, int t, const std::vector<int> & permitted) -> void;
+        // With in_edge, it is the in-edge row of an arc q -> p (or, induced, of a non-arc),
+        // labelled @inadj... and keyed under in_edge_slot.
+        auto emit_adjacency_constraint(int p, int q, int t, const std::vector<int> & permitted, bool in_edge = false) -> void;
 
+        // With transposed (directed patterns only), it is the transposed row: between_p_and_q
+        // are then the middle vertices of walks p -> b -> q, and n_t, two_away_from_t and d_n_t
+        // are about walks out of t.
         auto emit_exact_path_graph(int g, int p, int q, const std::vector<int> & between_p_and_q,
             int t, const std::vector<int> & n_t,
             const std::vector<std::pair<int, std::vector<int>>> & two_away_from_t,
-            const std::vector<int> & d_n_t) -> void;
+            const std::vector<int> & d_n_t, bool transposed = false) -> void;
 
         // Derive a distance-3 (G^3) adjacency constraint for one head, by the route the pattern
         // takes from p to q: a direct edge (distance_1), a single intermediate vertex
         // (distance_2), or a two-vertex path. d1/d2/d3_from_t are the target vertices within
-        // distance 1/2/3 of t. Emits through the generic Proof primitives.
-        auto emit_distance3_graph_distance_1(int g, int p, int q, int t, const std::vector<int> & d3_from_t) -> void;
+        // distance 1/2/3 of t. Emits through the generic Proof primitives. With transposed
+        // (directed patterns only), the route is followed backwards along its arcs, through
+        // the in-edge rows, and the d's are the vertices from which t is that close.
+        auto emit_distance3_graph_distance_1(int g, int p, int q, int t, const std::vector<int> & d3_from_t, bool transposed = false) -> void;
         auto emit_distance3_graph_distance_2(int g, int p, int q, int path1, int t,
             const std::vector<int> & d1_from_t, const std::vector<int> & d2_from_t,
-            const std::vector<int> & d3_from_t) -> void;
+            const std::vector<int> & d3_from_t, bool transposed = false) -> void;
         auto emit_distance3_graph(int g, int p, int q, int path1, int path2, int t,
             const std::vector<int> & d1_from_t, const std::vector<int> & d2_from_t,
-            const std::vector<int> & d3_from_t) -> void;
+            const std::vector<int> & d3_from_t, bool transposed = false) -> void;
 
         // Assert an extra-shape-graph adjacency constraint ("p maps to t implies q maps to one
         // of n_t in shape graph g"), recording its label in the shared adjacency cache.
@@ -158,11 +191,11 @@ namespace gss::innards
         // derivations, while an instance that reaches search emits a byte-identical proof.
         auto derive_loop_fixed_adjacencies() -> void;
 
-        /// The values that the model's adjacency row for p at t leaves to q.
-        [[nodiscard]] auto model_adjacency_permitted(int p, int q, int t) const -> const std::vector<long> &;
+        /// The values that a model adjacency row leaves to its q.
+        [[nodiscard]] auto model_adjacency_permitted(const ModelAdjacencyRow & row) const -> const std::vector<long> &;
 
-        // Each adjacency constraint emit_model wrote into the model: p, t, q, and its label.
-        [[nodiscard]] auto model_adjacency_labels() const -> const std::vector<std::tuple<int, int, int, std::string>> &;
+        // Each adjacency constraint emit_model wrote into the model.
+        [[nodiscard]] auto model_adjacency_labels() const -> const std::vector<ModelAdjacencyRow> &;
 
         // Prove the supplemental graphs that have just been built into the
         // ProcessedGraphsData. max_graphs is the bitset stride; number_of_exact_path_graphs
@@ -274,6 +307,19 @@ namespace gss::innards
         // graph-g adjacency constraint for each neighbour against the (local-)injectivity
         // constraints, and records the elimination for a later NDS check to cite.
         auto incompatible_by_degrees(int g, int p, const std::vector<int> & n_p, int t, const std::vector<int> & n_t) -> void;
+
+        // p cannot map to t because p has more two-cycles p -> b -> p than t has t -> z -> t:
+        // the b's (on an undirected pattern, p's neighbours) would need distinct images among
+        // the z's. A supplemental graph's diagonal can record this (on a directed pattern
+        // it is not implied by degrees), and then a degree or NDS failure that counts p
+        // among its own neighbours is proved this way instead.
+        auto incompatible_by_cycles(int g, int p, int t, const std::vector<int> & bs, const std::vector<int> & zs) -> void;
+
+        // p cannot map to t because a directed pattern has a three-cycle p -> a -> b -> p and
+        // t is on no closed walk of length three: wherever a goes, at some u after t, b would
+        // need to be both after u and before t. Distance-3 rows record such a cycle on the
+        // diagonal. us are the out-neighbours of t, which must not include t.
+        auto incompatible_by_three_cycle(int g, int p, int t, int a, int b, const std::vector<int> & us) -> void;
 
         // Refute p->t by a neighbourhood-degree-sequence pigeonhole in graph pair g: the failing
         // prefix p_subsequence of p's neighbours (sorted by degree) cannot fit the corresponding

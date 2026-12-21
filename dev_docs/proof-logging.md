@@ -100,6 +100,42 @@ adjacent to itself that is a legitimate induced non-edge, so the model has to ke
 
 [issue #56]: https://github.com/ciaranm/glasgow-subgraph-solver/issues/56
 
+Directed patterns are supported, with every option above ([issue #129], [issue #130]). A row is a
+vertex's out-neighbours, and the OPB has, besides `@adj_p_t_q` for each arc `p -> q` (`x_p_t`
+implies `q` is at an out-neighbour of `t`), an **in-edge row** `@inadj_p_t_q` for each arc
+`q -> p`: `x_p_t` implies `q` is at an in-neighbour of `t`, and induced, for each `q` with no arc to
+`p`, that `q` is at a vertex with no arc to `t`. These follow from the out-edge rows and the
+exactly-one constraints, so they change no solution; they are in the model because the searcher
+propagates both ways along an arc, and deriving each one would cost more than stating it. They are
+keyed in `AdjacencyProofLines` by the slot `in_edge_slot`.
+
+The supplemental derivations follow the arcs:
+
+- An exact-path graph's row of `p` holds `q` when there are enough walks `q -> b -> p`, so its
+  derivation steps backwards through the in-edge rows, and its "insufficient paths" pigeonhole
+  crosses with the out-edge rows. Distance-3 rows follow walks forwards, so their path finding
+  asks for `out(p) ∩ in(q)` ([issue #74]). Neither subsumes the other when directed, since they
+  point opposite ways.
+- The directed searcher removes `c` from `dom(v)` when `P_g(v)` contains an assigned `w`, which
+  needs a row whose antecedent is `(v, c)`. So each supplemental row `(g, p, q, t)` also has a
+  **transposed** row, keyed `(transposed(g), q, p, t)`: `x_q_t` implies `p` is at a `u` with `t`
+  in `T_g(u)`. It is derived the same way with the directions swapped, and emitted lazily like
+  the others.
+- A directed pattern can put `p` in its own supplemental row from cycles alone, which degrees do
+  not rule out. A degree or NDS failure that counts such a `p` among its own neighbours, against a
+  target vertex not in its own row, is proved from the cycles: more two-cycles through `p` than
+  through `t` (`incompatible_by_cycles`), or, for distance-3, a three-cycle through `p` when `t`
+  is on no closed walk of length three (`incompatible_by_three_cycle`).
+- A derived distance-3 row lets a vertex stay at `t`, which an undirected pattern makes harmless
+  but a directed one does not, so the directed degree and NDS pigeonholes add injectivity on `t`.
+  Under local injectivity the "`q` is not at `t`" step of an exact-path derivation cannot be
+  cancelled, so `t` stays in the row's values.
+- The clique colour bound treats an arc either way as an edge.
+
+[issue #74]: https://github.com/ciaranm/glasgow-subgraph-solver/issues/74
+[issue #129]: https://github.com/ciaranm/glasgow-subgraph-solver/issues/129
+[issue #130]: https://github.com/ciaranm/glasgow-subgraph-solver/issues/130
+
 Assumptions (`--assume p=t`) are unchecked assertions, using VeriPB's `a` rule, and are the first thing
 in the proof:
 
