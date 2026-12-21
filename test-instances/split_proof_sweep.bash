@@ -15,9 +15,9 @@
 # Each instance is then done again with --split-table-limit, with limits so small that splits are
 # often abandoned, and what they wrote to the statement and the proof has to be taken back.
 # Each instance is also run staged, half of them with those limits too, and with a first round of
-# either one backtrack or the default. That round does not split and gives up at its first
-# solution, so it either concludes that there are none, which needs no statement, or hands over
-# to a second round that splits as usual.
+# either one backtrack or the default. That round does not split, and counts solutions against its
+# budget, so it either concludes with the whole count, or takes back what it counted and wrote and
+# hands over to a second round that splits as usual.
 # Some of the same instances are then run again with an assumption, for which VeriPB says
 # UNDER ASSERTIONS rather than VERIFIED, and with branching lists, and with both along with
 # staging and those limits.

@@ -390,12 +390,22 @@ what is left are shared, and have names.
 ## Staging
 
 With `--staged`, the first round is the cheap one that staging always does (the original graph
-only, no NDS, a small backtrack budget), and it does not split. It also gives up at its first
-solution, before counting or logging it, by restarting into the second round as if it had run
-out of backtracks. So the first round can only conclude that there are no solutions, which is
-where staging pays: an instance with none that the cheap round refutes never builds the
-supplemental graphs. Otherwise the second round builds them and splits as usual, from the
+only, no NDS, a small backtrack budget), and it does not split. It counts its solutions one at a
+time, and each uses up its budget as a backtrack does. If the round ends within its budget, its
+count is the answer, and the supplemental graphs are never built. This is where staging pays: on
+instances with no solutions, or only a few, that the cheap round finishes within its budget.
+Otherwise it restarts into the second round, which builds them and splits as usual, from the
 start.
+
+What the first round counted, the statement nodes it made, and what it wrote to the proof are
+all tentative, as an abandoned split's are (see [Taking back an abandoned
+split](#taking-back-an-abandoned-split)): they are kept if the round concludes, and taken back
+if it restarts. The round gives up before counting or logging the solution that used up its
+budget, and what it logged at its own levels goes first, since it can mention the gates that are
+about to go. Before this, the first round gave up at its first solution, so a satisfiable
+instance always went on to the second round. On si6_b09m_m800.04, which has one solution that
+propagation finds, the second round then materialised millions of lazy supplemental rows: a
+13 GB proof where 355 MB will do.
 
 The second round resumes from nothing, because splitting never records nogoods
 (`might_have_watches`). This is needed, and is not just caution. Splitting relies on every
@@ -416,33 +426,40 @@ undercount took about 60,000 random instances to find. `test-instances/split_sta
 is one of them, from a later search with a fixed value ordering: a tree with 12 vertices in a
 target with 18 has 14,890 solutions, and staged splitting with nogoods counts 14,886 with any
 first round of 2 to 40 backtracks, and 14,890 if the caches are emptied at every insertion. So
-the nogoods are dropped: dropping them costs at most the cheap round's budget. Because the first round logs neither
-solutions nor nogoods, nothing it did is left in the core, and the proof's ending is the same as
-without staging. (Staged counting is allowed under proof without splitting too, since #131, but
-there the first round's solutions and nogoods do carry across the restart.)
+the nogoods are dropped: dropping them costs at most the cheap round's budget. Because a first
+round that restarts leaves neither solutions nor nogoods behind, nothing it did is left in the
+core, and the proof's ending is the same as without staging. (Staged counting is allowed under
+proof without splitting too, since #131, but there the first round's solutions and nogoods do
+carry across the restart.)
 
 `random_homomorphism_test.cc` checks staged splitting against the oracle and, with first rounds
 of one and four backtracks, against plain counting on the sparse instances, where both rounds
 are seen many times, with and without a limit on the tables that the second round's splits
-reach. Counting the first round's solutions, or letting it split, fails those
-checks. `split_proof_sweep.bash` runs all its random instances staged too, half of them with a
+reach, and it requires that some first rounds conclude with solutions. Keeping what a first
+round counted before it restarted, or letting it split, fails those checks. `split_proof_sweep.bash` runs all its random instances staged too, half of them with a
 first round of one backtrack and half with the default, and half with limits that abandon
 splits. It also has a fixed instance that the first round refutes by search.
 
 On the 14,621 pairs of the standard families, without proofs, at S = 10⁶, with a 100 s
-timeout, 128 at a time on one machine, staged and unstaged splitting give the same count on
-every pair both finish. Staged finishes five fewer and two more; the five take between 79 s
-and 96 s unstaged.
-Of the 13,503 both finish:
+timeout, 128 at a time on one machine (`benchmark-results/20261221-staged-stage1`), staged and
+unstaged splitting give the same count on every pair both finish. Staged finishes 23 fewer and
+21 more; all but two of the 23 take over 30 s unstaged, and the other two are meshes pairs (4 s
+and 13 s). Of the 13,544 both finish:
 
-- the first round concludes on 2,272, all with no solutions, mostly images and meshes. They
-  take 55 s in all against 501 s, with a geometric mean of 0.11 over those taking at least
-  100 ms either way;
-- 7,400 go on to the second round, and take 8,727 s against 8,891 s; per pair, the
-  geometric mean is 1.05 and the median 1.08 over those taking at least 100 ms. The worst
-  are si6_m4D pairs with a few dozen solutions, at about 2.3× (230 ms to 540 ms);
+- the first round concludes on 2,673: 2,413 with no solutions, mostly images and meshes, and
+  260 with between 1 and 80, mostly si. They take 62 s in all against 230 s, with a geometric
+  mean of 0.15 over those taking at least 100 ms either way;
+- 7,040 go on to the second round, and take 7,936 s against 7,430 s; per pair, the geometric
+  mean and the median are both 1.30 over those taking at least 100 ms. Most of the worst are
+  images pairs;
 - the remaining 3,831 conclude before the search starts, either way;
-- in all, 8,800 s against 9,410 s.
+- in all, 8,014 s against 7,677 s.
+
+The 260 that conclude with solutions went on to the second round when the first round gave up at
+its first solution, and took 18 s in all then, against 6 s now. Of the pairs that go on to the
+second round either way, 6,352 of 7,052 search the same number of nodes as they did then, and
+the rest a few more, since the first round goes further before it gives up: a geometric mean of
+1.007 over those with at least 10⁴ nodes.
 
 The second round starts from the same root as an unstaged search: staging used to leave the
 vertices that its first round fixed at the root unpropagated over the supplemental graphs, which

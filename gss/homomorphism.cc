@@ -158,9 +158,10 @@ namespace
             // schedule for Stage 2. Nogoods accumulated in Stage 1 persist in state.watches
             // across the transition. If Stage 1 concludes first, no supplementals are built.
             bool staging = params.staged;
-            // Under splitting, Stage 1 does not split, and gives up at its first solution
-            // (see HomomorphismSearcher::set_splitting), so it concludes only when there
-            // are none. Stage 2 splits.
+            // Under splitting, Stage 1 does not split, and counts its solutions against its
+            // budget (see HomomorphismSearcher::set_splitting). What it counted, and what it
+            // wrote of the statement and its proof, is tentative: kept if it concludes, and
+            // taken back if it restarts. Stage 2 splits.
             searcher.set_splitting(! staging);
             unique_ptr<RestartsSchedule> stage1_schedule;
             if (staging)
@@ -196,8 +197,28 @@ namespace
                 if (searcher.propagate(true, domains, assignments)) {
                     auto assignments_copy = assignments;
 
-                    switch (searcher.restarting_search(assignments_copy, domains, result.nodes, result.propagations,
-                        result.solution_count, 0, *round_schedule)) {
+                    const bool tentative = staging && params.split_components;
+                    if (tentative && split_proof)
+                        split_proof->start_tentative();
+                    auto search_result = searcher.restarting_search(assignments_copy, domains, result.nodes, result.propagations,
+                        result.solution_count, 0, *round_schedule);
+                    if (tentative) {
+                        if (search_result == SearchResult::Restart) {
+                            // The search has backed the proof up to level 0, but what it
+                            // logged at its own levels can mention the gates that are about
+                            // to go, so that goes first.
+                            if (proof)
+                                proof->forget_level(1);
+                            if (split_proof)
+                                split_proof->take_back_tentative();
+                            searcher.forget_statement_entries();
+                            result.solution_count = loooong{0};
+                        }
+                        else if (split_proof)
+                            split_proof->keep_tentative();
+                    }
+
+                    switch (search_result) {
                     case SearchResult::Satisfiable:
                         searcher.save_result(assignments_copy, result);
                         // when counting, reaching here means the enumerate callback asked

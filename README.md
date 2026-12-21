@@ -81,8 +81,7 @@ $ ./build/glasgow_subgraph_solver --staged pattern-file target-file
 ```
 
 This can help a lot on instances that are easy, and costs a little on instances that are not. It
-is currently sequential only (so it cannot be combined with `--parallel`), and with proof logging
-it cannot yet be combined with `--count-solutions`.
+is currently sequential only (so it cannot be combined with `--parallel`).
 
 File Formats
 ------------
