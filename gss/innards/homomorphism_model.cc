@@ -226,9 +226,11 @@ HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph
     if (max_graphs > 8 * sizeof(PatternAdjacencyBitsType))
         throw UnsupportedConfiguration{"Supplemental graphs won't fit in the chosen bitset size"};
 
-    if (pattern.directed())
-        _imp->graphs.directed = true;
-    _imp->graphs.either_graph_directed = pattern.directed() || target.directed();
+    // An undirected graph is a digraph with both arcs, so if either graph is directed, the
+    // model is: an undirected pattern edge needs both arcs in a directed target, and an
+    // undirected pattern non-edge, under induced, needs neither. The undirected propagation
+    // path reads a single target row and so checks only one of each pair.
+    _imp->graphs.directed = pattern.directed() || target.directed();
 
     // recode pattern to a bit graph, and strip out loops
     _imp->graphs.pattern_graph_rows.resize(pattern_size * max_graphs, SVOBitset(pattern_size, 0));
@@ -287,7 +289,7 @@ HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph
     // when undirected: the searcher's label check has to compare the forward and
     // reverse labels of each edge separately, so it always takes the directed
     // branch of propagate_adjacency_constraints() once there are edge labels.
-    if (pattern.directed() || pattern.has_edge_labels()) {
+    if (_imp->graphs.directed || pattern.has_edge_labels()) {
         _imp->graphs.forward_target_graph_rows.resize(target_size, SVOBitset{target_size, 0});
         _imp->graphs.reverse_target_graph_rows.resize(target_size, SVOBitset{target_size, 0});
         target.for_each_edge([&](int f, int t, string_view) {
@@ -996,7 +998,7 @@ auto HomomorphismModel::build_supplemental_graphs() -> void
     // on max_graphs at the end (checked below). A graph's pattern side is built first: if
     // every slot of a spec has an empty pattern side, it will be dropped, and its target
     // side, which is usually the expensive half, is not built at all.
-    auto plan = make_shape_graph_plan(_imp->params, _imp->graphs.has_loops, _imp->graphs.either_graph_directed, _imp->exact_path_graphs);
+    auto plan = make_shape_graph_plan(_imp->params, _imp->graphs.has_loops, _imp->graphs.directed, _imp->exact_path_graphs);
     vector<unsigned> first_slots;
     for (const auto & spec : plan) {
         first_slots.push_back(next_pattern_supplemental);

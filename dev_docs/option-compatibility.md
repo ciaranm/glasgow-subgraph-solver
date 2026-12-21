@@ -146,28 +146,27 @@ same lists.
 
 ## What an instance means when the two graphs disagree
 
-The model reads its directedness and its label-ness off the **pattern**:
-`HomomorphismModel`'s constructor branches on `pattern.directed()` and
-`pattern.has_edge_labels()`, and builds the target's label tables only when the pattern has
-labels at all. The resulting semantics are consistent, but they are nowhere else written
-down:
+The model is directed if **either** graph is, and reads its label-ness off the **pattern**:
+`HomomorphismModel`'s constructor branches on `pattern.has_edge_labels()`, and builds the
+target's label tables only when the pattern has labels at all. The semantics:
 
 - An **undirected graph is a digraph with both arcs**. A directed pattern arc may therefore be
   mapped onto an undirected target edge, and an undirected pattern edge needs *both* arcs
-  present in a directed target.
+  present in a directed target (and, induced, an undirected non-edge needs neither).
 - **Labels are pattern-driven.** An unlabelled pattern ignores the target's labels entirely,
   which is the sensible reading — an unlabelled pattern vertex matches anything — but it does
   mean a labelled target is silently unlabelled when the pattern says nothing.
 
-A supplemental-graph builder cannot rely on the first of these, because it reads rows rather
-than going through the searcher: a builder written for undirected rows is wrong on an
-asymmetric row whichever graph it came from, which is why the k4 guard asks whether *either*
-graph is directed (#97). `ProcessedGraphsData::directed` follows the pattern, because that is
-what selects the searcher's propagation path; `either_graph_directed` is the question a
-builder should ask.
+Directedness used to follow the pattern alone, and an undirected pattern then took the
+undirected propagation path, which reads one target row per pattern edge and so checks only
+one of its two arcs: before that was fixed, an edge into a directed three-cycle had three
+"solutions", each of which the verifier rejected. A builder that reads rows has the same
+problem whichever graph is asymmetric, which is why the k4 guard asks whether either graph is
+directed (#97); `ProcessedGraphsData::directed` now answers that question for everything.
 
-Mixed instances are not swept: every family in the sweep gives the pattern and the target the
-same shape.
+Mixed instances are not swept: every family in the sweep and the random oracle gives the
+pattern and the target the same shape. The fixed tests in `homomorphism_test.cc` cover an
+undirected pattern into a directed target.
 
 ## What the sweep covers
 

@@ -90,9 +90,10 @@ without following the link.
   on an asymmetric one, whichever graph it came from: the k4 and extra-shape builders
   marked pairs in an orientation they never checked (#97, #99), the clique solver held
   "cliques" together with one-way arcs (#93), and local injectivity asked about common
-  successors when it meant common predecessors (#96). `ProcessedGraphsData::directed` follows the *pattern*,
-  because that is what picks the searcher's propagation path; `either_graph_directed` is
-  the question a builder wants.
+  successors when it meant common predecessors (#96). The searcher was the last to learn
+  this: `ProcessedGraphsData::directed` used to follow only the pattern, so an undirected
+  pattern read a directed target's rows as symmetric and found solutions the verifier
+  rejects. It now means either graph, which is the question a builder wants too.
 - **The randomised oracle now covers directed and labelled graphs, and the sweep covers
   the filtering options.** `random_homomorphism_test.cc` enumerates all sixteen
   combinations of loops × directed × vertex labels × edge labels against a brute-force

@@ -40,11 +40,9 @@ namespace
     // instantiation of the forward-checking template, loops turn off whole filters through
     // the traits layer, and vertex labels are filtered for at domain-initialisation time.
     //
-    // A family applies the same shape to the pattern and to the target. The model takes its
-    // directedness and its label-ness from the *pattern* -- HomomorphismModel's constructor
-    // branches on pattern.directed() and pattern.has_edge_labels() -- so a directed target
-    // under an undirected pattern is not the problem either file appears to describe. That
-    // is a gap to document rather than to sweep; see dev_docs/option-compatibility.md.
+    // A family applies the same shape to the pattern and to the target. The model is
+    // directed if either graph is, but takes its label-ness from the pattern; the test of
+    // mixed directedness below flips the target's directedness against the pattern's.
     struct Family
     {
         bool loops, directed, vertex_labels, edge_labels;
@@ -371,6 +369,69 @@ namespace
         for (int i = 0; i < how_many; ++i)
             result.push_back(g.vertex_name(int(rng() % g.size())));
         return result;
+    }
+}
+
+// An undirected graph is a digraph with both arcs, so an undirected pattern edge needs both
+// arcs in a directed target, and an induced non-edge needs neither. The model used to take
+// its directedness from the pattern alone, and then read a directed target's rows as if they
+// were symmetric, finding mappings that use only one arc of an edge. Every family, with the
+// target's directedness flipped, and the filtering options drawn at random.
+TEST_CASE("random instances: mixed directedness matches the brute-force oracle")
+{
+    mt19937 rng{0xd1ec7ed};
+
+    for (auto & family : all_families()) {
+        auto target_family = family;
+        target_family.directed = ! family.directed;
+
+        for (int iter = 0; iter < 40; ++iter) {
+            int np = 1 + int(rng() % 4); // 1..4
+            int nt = 1 + int(rng() % 5); // 1..5
+            double pattern_density = (rng() % 100) / 100.0;
+            double target_density = (rng() % 100) / 100.0;
+            double loop_probability = (rng() % 3 == 0) ? 0.25 : 0.5;
+
+            auto pattern = random_graph(np, pattern_density, loop_probability, family, rng);
+            auto target = random_graph(nt, target_density, loop_probability, target_family, rng);
+
+            for (auto injectivity : {Injectivity::Injective, Injectivity::LocallyInjective, Injectivity::NonInjective}) {
+                for (bool induced : {false, true}) {
+                    bool injective = (injectivity == Injectivity::Injective);
+                    bool locally_injective = (injectivity == Injectivity::LocallyInjective);
+
+                    auto expected = brute_force_solutions(pattern, target, injective, locally_injective, induced);
+
+                    auto params = make_params(injectivity, induced);
+                    auto options = randomise_search(params, rng);
+                    params.count_solutions = true;
+
+                    INFO("pattern family " << family.name() << ", target family " << target_family.name()
+                                           << ", iteration " << iter << ", induced=" << induced
+                                           << ", injectivity=" << int(injectivity) << ", options:" << options
+                                           << "\n  pattern:" << describe(pattern)
+                                           << "\n  target:" << describe(target)
+                                           << "\n  oracle=" << expected.size());
+
+                    set<map<int, int>> got;
+                    params.enumerate_callback = [&](const VertexToVertexMapping & mapping) {
+                        got.insert(mapping);
+                        return true;
+                    };
+
+                    auto result = solve_homomorphism_problem(pattern, target, params);
+                    CHECK(got == expected);
+                    CHECK(result.solution_count == int(expected.size()));
+                    CHECK(result.complete);
+
+                    params.count_solutions = false;
+                    params.enumerate_callback = {};
+                    auto decision = solve_homomorphism_problem(pattern, target, params);
+                    CHECK((! decision.mapping.empty()) == (! expected.empty()));
+                    CHECK((decision.mapping.empty() || expected.contains(decision.mapping)));
+                }
+            }
+        }
     }
 }
 
