@@ -195,6 +195,27 @@ if(VERIPB_EXECUTABLE)
     gss_add_proof_test(proof_drop_complete_count ${SUB}
         --count-solutions --format lad ${GSS_INSTANCES}/path4.lad ${GSS_INSTANCES}/k5.lad)
 
+    # Induced, with pattern and target the same size: the mapping is a bijection, so the
+    # original graph's degrees must match exactly, proved by a pigeonhole over the induced
+    # non-adjacency rows (#122). The target has two loops, the pattern none.
+    gss_add_proof_test(proof_unsat_induced_equal_size ${SUB}
+        --induced --format lad ${GSS_INSTANCES}/equal_size_pattern.lad ${GSS_INSTANCES}/equal_size_target.lad)
+    gss_add_proof_test(proof_count_induced_equal_size ${SUB}
+        --induced --count-solutions --format lad ${GSS_INSTANCES}/equal_size_pattern.lad ${GSS_INSTANCES}/equal_size_target.lad)
+    # The same, in the supplemental graphs and NDS, proved on the inverse mapping. Each pattern
+    # is a permuted copy of its target with degree-preserving edge swaps, so the original
+    # degrees agree, and each proof failed before: the first (with loops) is refuted through
+    # exact-path degrees, the second only with distance-3 degrees, the third only with NDS.
+    gss_add_proof_test(proof_count_induced_equal_size_reverse ${SUB}
+        --induced --count-solutions --format lad
+        ${GSS_INSTANCES}/equal_size_reverse_pattern.lad ${GSS_INSTANCES}/equal_size_reverse_target.lad)
+    gss_add_proof_test(proof_count_induced_equal_size_reverse_distance3 ${SUB}
+        --induced --distance3 --count-solutions --format lad
+        ${GSS_INSTANCES}/equal_size_reverse_distance3_pattern.lad ${GSS_INSTANCES}/equal_size_reverse_distance3_target.lad)
+    gss_add_proof_test(proof_count_induced_equal_size_reverse_nds ${SUB}
+        --induced --count-solutions --format lad
+        ${GSS_INSTANCES}/equal_size_reverse_nds_pattern.lad ${GSS_INSTANCES}/equal_size_reverse_nds_target.lad)
+
     # Counting across restarts, and staged counting, whose stage transition is a restart.
     # Each solution's solx blocking constraint is at the top level and the resumption
     # nogoods are derived at level 0, so a restart can neither log a solution twice (the

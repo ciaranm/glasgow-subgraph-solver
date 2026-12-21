@@ -92,6 +92,31 @@ supplemental-graph and distance-3 pols sum *that* in its place. The induced enco
 forbids a non-loopy pattern vertex from mapping to a loopy target (the `q == p` case of induced
 non-edge preservation), which the model previously left out.
 
+With `--induced` and a pattern and target of the same size, the mapping is a bijection, and the
+degree and NDS rules demand equality rather than an inequality ([issue #122]). Where `t` has more
+neighbours than `p` in the original graph, `p` has more non-neighbours than `t`, and the induced
+non-adjacency rows send them to distinct non-neighbours of `t` (`incompatible_by_non_degrees`). The
+supplemental graphs and NDS use the **inverse mapping**, which is itself an induced injective
+mapping when the sizes are equal, and run the usual pigeonholes on it:
+
+- *Surjectivity* `@sur<z>`: every target vertex has a preimage, one `pol` of every `@al1` row and
+  every `@inj` row but `z`'s.
+- *Reverse adjacency* `@rev<p>_<t>_<z>`, for `z` a neighbour of `t`: if `p` is at `t`, `z`'s preimage is a
+  neighbour of `p`. One `rup`: every other non-neighbour of `p` is at a non-neighbour of `z`, by its
+  induced non-adjacency row, and then surjectivity on `z` is unit.
+- *Reverse supplemental rows*, derived at a scratch level when a removal needs them: if `p` is at
+  `t`, `u`'s preimage is in `P_g(p)`, for `u` in `T_g(t)`. For an exact-path graph this is
+  `emit_exact_path_graph` with reverse adjacency rows in place of adjacency rows and `@am1` and
+  `@inj` swapped; for distance 3, a chain of reverse adjacency rows along a shortest path.
+- The degree and NDS pigeonholes over those, with `@am1` in place of `@inj`
+  (`incompatible_by_reverse_degrees`, `incompatible_by_reverse_nds`).
+
+The surjectivity and reverse adjacency rows are kept and shared. This covers undirected graphs and
+the exact-path and distance-3 graphs; on directed graphs (which need the in-edge rows), and for the
+distance-2, k4 and extra shape graphs, an exact removal is still unproved.
+
+[issue #122]: https://github.com/ciaranm/glasgow-subgraph-solver/issues/122
+
 The induced non-edge constraint (for non-adjacent `p`, `q`: if `p` maps to `t` then `q` maps to a
 non-neighbour of `t`) takes the *full* set of non-neighbours of `t`, including `t` itself when `t`
 has no self-loop. Under full injectivity `q` cannot share `t` with `p`, so leaving `t` out was
