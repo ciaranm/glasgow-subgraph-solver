@@ -65,7 +65,10 @@ homomorphism variants are all configurations of it.
   variable domains. `prepare()` drives this; the graph construction itself is free functions in
   `innards/supplemental_graphs.{hh,cc}` writing into the `ProcessedGraphsData`
   (`innards/processed_graphs_data.hh`) the model hands them, from one `ShapeGraphSpec` plan that is
-  the single source of truth for which slot holds what. `build_supplemental_graphs()` and
+  the single source of truth for which slot holds what. Once built, a supplemental graph that can
+  remove nothing the others would not is dropped (option-compatibility.md says when, and
+  `_drop_useless_supplementals()` why), and exact-path graphs that the pattern shows would be are
+  left out of the plan. `build_supplemental_graphs()` and
   `tighten_domains_with_supplementals()` are split out so staged solving can defer them past a first
   search round. Clique-size constraints live in `innards/clique_size_constraints.{hh,cc}`.
 - **`HomomorphismDomain`** (`innards/homomorphism_domain.hh`) is one CP variable's domain: an

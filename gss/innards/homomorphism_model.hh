@@ -19,6 +19,11 @@ namespace gss::innards
         struct Imp;
         std::unique_ptr<Imp> _imp;
 
+        // The public constructor delegates here, having worked out how many exact-path
+        // graphs are worth building, because that fixes max_graphs.
+        HomomorphismModel(const InputGraph & target, const InputGraph & pattern, const HomomorphismParams & params,
+            const std::shared_ptr<Proof> & proof, HomomorphismProofs * proofs, unsigned exact_path_graphs);
+
         auto _check_degree_compatibility(
             int p,
             int t,
@@ -35,6 +40,20 @@ namespace gss::innards
 
         // Remove everything but the assumed values from each domain that has an assumption.
         auto _apply_assumptions(std::vector<HomomorphismDomain> & domains) const -> bool;
+
+        // Whether supplemental graphs that can do nothing may be dropped (see
+        // _drop_useless_supplementals).
+        auto _may_drop_useless_supplementals() const -> bool;
+
+        // Empty the pattern side of supplemental graph g, and record that it is dropped.
+        auto _drop_supplemental(unsigned g) -> void;
+
+        // Whether every pattern row of supplemental graph g is empty.
+        auto _pattern_side_is_empty(unsigned g) const -> bool;
+
+        // Empty the pattern side of each supplemental graph that cannot remove a value that
+        // the other graphs would not, so that nothing filters or propagates on it.
+        auto _drop_useless_supplementals() -> void;
 
     public:
         using PatternAdjacencyBitsType = uint8_t;

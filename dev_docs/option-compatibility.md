@@ -71,6 +71,7 @@ place to look. `has_loops` means *either* graph has a self-loop.
 | clique-size constraints (`--cliques`) | fully injective, **or** no loops | #91 |
 | …on supplementals | as above, and not non-injective | #91 |
 | clique detection (`--clique-detection`) | not counting, no assumptions, and fully injective **or** a loopless target | #94 |
+| dropping useless supplemental graphs | not degree and NDS *exactly*, and not clique-size constraints on supplementals | with exact degrees, a dominated graph can still remove a value; the clique searches are bounded |
 | nogood recording | `--staged`, or the restart schedule might restart; and not `--split-components` | nothing consults a nogood without a restart; splitting is proved and cached without them (split-counting.md, Staging) |
 
 Two conditions recur, and it is worth seeing why they are the same argument twice. Both the
@@ -84,6 +85,20 @@ The supplemental graphs need a *different* premise, and `--cliques-on-supplement
 both. Adjacency in the distance-2 graph means "within distance two", and two such vertices may
 share an image in a perfectly loopless target — `build_exact_path_graphs` sets that graph's
 diagonal precisely so that propagation allows it.
+
+Once the supplemental graphs are built, any that can remove nothing the others would not is
+dropped: its pattern side is emptied, so it gives no adjacency constraint, no degree or NDS
+filtering, and nothing for dom/wdeg's failure weights to count. Those are a graph whose pattern
+side is empty; one whose pattern side is empty but for the diagonal, when the original graph's
+degrees already remove what that leaves; with injectivity, one whose target side is complete;
+and one that another dominates, with every pattern row a subset of the other's and every
+target row a superset. The argument is in `HomomorphismModel::_drop_useless_supplementals`.
+Undirected, an exact-path graph c is in the second case whenever no two pattern vertices have
+c common neighbours, which the pattern alone shows, so those graphs are not even allocated
+(`exact_path_graphs_needed`), and their target sides are never built.
+Search under `--variable-ordering dom` is then unchanged, but dom/wdeg can differ, since a pair
+adjacent only in a dropped graph no longer counts as constrained. The dropped graphs are in the
+`supplemental_graphs_dropped` statistic.
 
 ## The pipeline steps' own guards
 

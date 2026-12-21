@@ -114,6 +114,10 @@ add_executable(extra_shapes_test extra_shapes_test.cc)
 target_link_libraries(extra_shapes_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
 add_test(NAME extra_shapes_test COMMAND $<TARGET_FILE:extra_shapes_test>)
 
+add_executable(drop_supplementals_test drop_supplementals_test.cc)
+target_link_libraries(drop_supplementals_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
+add_test(NAME drop_supplementals_test COMMAND $<TARGET_FILE:drop_supplementals_test>)
+
 add_executable(counting_statement_test counting_statement_test.cc)
 target_link_libraries(counting_statement_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
 add_test(NAME counting_statement_test COMMAND $<TARGET_FILE:counting_statement_test>)

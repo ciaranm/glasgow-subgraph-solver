@@ -138,6 +138,22 @@ if(VERIPB_EXECUTABLE)
     gss_add_proof_test(proof_distance3_loopy ${SUB} --no-nds --distance3
         --format lad ${GSS_INSTANCES}/small ${GSS_INSTANCES}/large)
 
+    # Dropped supplemental graphs (HomomorphismModel::_drop_useless_supplementals). In c4
+    # into grid3x3, exact-path graph 2 dominates graph 1, which is dropped, but graph 2's
+    # derivation still reads graph 1's target rows; graphs 3 and 4 are never allocated. In
+    # path4 into k5, exact-path graph 1's target side is complete. See
+    # gss/drop_supplementals_test.cc for which graphs each drops.
+    gss_add_proof_test(proof_drop_dominated ${SUB}
+        --format lad ${GSS_INSTANCES}/c4.lad ${GSS_INSTANCES}/grid3x3.lad)
+    gss_add_proof_test(proof_drop_dominated_count ${SUB}
+        --count-solutions --format lad ${GSS_INSTANCES}/c4.lad ${GSS_INSTANCES}/grid3x3.lad)
+    gss_add_proof_test(proof_drop_dominated_induced_count ${SUB}
+        --induced --count-solutions --format lad ${GSS_INSTANCES}/c4.lad ${GSS_INSTANCES}/grid3x3.lad)
+    gss_add_proof_test(proof_drop_dominated_unsat ${SUB}
+        --format lad ${GSS_INSTANCES}/c4.lad ${GSS_INSTANCES}/path5.lad)
+    gss_add_proof_test(proof_drop_complete_count ${SUB}
+        --count-solutions --format lad ${GSS_INSTANCES}/path4.lad ${GSS_INSTANCES}/k5.lad)
+
     # Counting across restarts, and staged counting, whose stage transition is a restart.
     # Each solution's solx blocking constraint is at the top level and the resumption
     # nogoods are derived at level 0, so a restart can neither log a solution twice (the
