@@ -286,6 +286,34 @@ auto HomomorphismProofs::incompatible_by_loops(int p, int t) -> void
     _eliminations.emplace(std::pair{p, t}, _proof->emit_proof_line("rup 1 ~x" + _proof->variable_name(p, t) + " >= 1 ;"));
 }
 
+auto HomomorphismProofs::incompatible_by_non_degrees(int p, const std::vector<int> & co_p, int t, const std::vector<int> & co_t) -> void
+{
+    _proof->emit_proof_directive("% cannot map " + _pattern_names[p] + " to " + _target_names[t] +
+        " due to non-degrees in graph pairs 0");
+
+    // if p maps to t, each non-neighbour of p maps to a non-neighbour of t, by the induced
+    // non-adjacency rows, and they are distinct, by injectivity. If t has no loop it is one
+    // of those values, and p takes it, which injectivity on t also accounts for.
+    std::string pol = "pol";
+    bool first = true;
+    for (auto & q : co_p) {
+        pol += " " + _adjacency.labels.at(std::tuple<long, long, long, long>{0, p, q, t});
+        if (! first)
+            pol += " +";
+        first = false;
+    }
+    for (auto & u : co_t)
+        pol += " " + _proof->injectivity_label(u) + " +";
+    pol += " s ;";
+    auto sum_line = _proof->emit_proof_line(pol);
+
+    _proof->emit_proof_line("ia 1 ~x" + _proof->variable_name(p, t) + " >= 1 : " + std::to_string(sum_line) + " ;");
+    auto ia_line = _proof->current_proof_line();
+    _eliminations.emplace(std::pair{p, t}, ia_line);
+
+    _proof->emit_proof_directive("del id " + std::to_string(ia_line - 1) + " ;");
+}
+
 auto HomomorphismProofs::incompatible_by_degrees(int g, int p, const std::vector<int> & n_p, int t, const std::vector<int> & n_t) -> void
 {
     auto & adjacency = _adjacency;

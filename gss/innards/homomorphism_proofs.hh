@@ -269,6 +269,13 @@ namespace gss::innards
         // again -- so it records the elimination and no-ops on the second request.
         auto incompatible_by_loops(int p, int t) -> void;
 
+        // Induced, with t having more neighbours than p in the original graph and the sizes
+        // equal: then p has more non-neighbours than t, and they must go to distinct
+        // non-neighbours of t. co_p are (enough of) p's non-neighbours other than p, and co_t
+        // are the values the induced non-adjacency rows leave them, t's non-neighbours (with t
+        // itself when it has no loop).
+        auto incompatible_by_non_degrees(int p, const std::vector<int> & co_p, int t, const std::vector<int> & co_t) -> void;
+
         // Refute p->t by a degree pigeonhole in graph pair g: mapping p to t would need p's n_p
         // neighbours to occupy distinct neighbours of t (n_t), but there are too few. Sums the
         // graph-g adjacency constraint for each neighbour against the (local-)injectivity

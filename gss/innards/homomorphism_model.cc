@@ -490,7 +490,21 @@ auto HomomorphismModel::_check_degree_compatibility(
             return false;
         }
         else if (degree_and_nds_are_exact(_imp->params, pattern_size, target_size) && target_degree(g, t) != pattern_degree(g, p)) {
-            // not ok, degrees must be exactly the same
+            // not ok, degrees must be exactly the same. Here t has more neighbours than p, so
+            // in the original graph, p has more non-neighbours than t (the sizes are equal).
+            if (_imp->proof && g == 0) {
+                vector<int> co_p, co_t;
+                for (unsigned u = 0; u < target_size; ++u)
+                    if (! target_graph_row(0, t).test(u))
+                        co_t.push_back(int(u));
+                // one more than fits, or just as many if t is among them, since p is at t
+                bool t_free = ! target_graph_row(0, t).test(t);
+                unsigned enough = co_t.size() + (t_free ? 0 : 1);
+                for (unsigned q = 0; q < pattern_size && co_p.size() < enough; ++q)
+                    if (int(q) != p && ! pattern_graph_row(0, p).test(q))
+                        co_p.push_back(int(q));
+                _imp->proofs->incompatible_by_non_degrees(p, co_p, t, co_t);
+            }
             if (_imp->params.record_filter_activations)
                 ++_imp->filter_activations.degree[g];
             return false;
