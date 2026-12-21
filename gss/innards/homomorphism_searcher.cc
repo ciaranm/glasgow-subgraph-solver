@@ -461,7 +461,7 @@ auto HomomorphismSearcher::note_saved_assignment(const HomomorphismAssignments &
     _saved_size = size;
     fill(_saved_values.begin(), _saved_values.end(), -1);
     for (std::size_t i = 0; i < size; ++i)
-        _saved_values[assignments.values[i].assignment.pattern_vertex] = int(assignments.values[i].assignment.target_vertex);
+        _saved_values[assignments[i].assignment.pattern_vertex] = int(assignments[i].assignment.target_vertex);
 }
 
 HomomorphismSearcher::~HomomorphismSearcher() = default;
@@ -470,9 +470,9 @@ auto HomomorphismSearcher::assignments_as_proof_decisions(const HomomorphismAssi
 {
     // inside a split's component search, only the decisions it made itself
     vector<pair<int, int>> trail;
-    for (auto i = _decision_base; i < assignments.values.size(); ++i)
-        if (assignments.values[i].is_decision)
-            trail.emplace_back(assignments.values[i].assignment.pattern_vertex, assignments.values[i].assignment.target_vertex);
+    for (auto i = _decision_base; i < assignments.size(); ++i)
+        if (assignments[i].is_decision)
+            trail.emplace_back(assignments[i].assignment.pattern_vertex, assignments[i].assignment.target_vertex);
     return trail;
 }
 
@@ -520,12 +520,12 @@ auto HomomorphismSearcher::add_contributions(const HomomorphismAssignments & ass
     vector<string> gates;
     if (! child_entries.empty()) {
         vector<pair<int, int>> assigned;
-        for (auto i = assignments_size; i < assignments.values.size(); ++i)
-            assigned.emplace_back(assignments.values[i].assignment.pattern_vertex, assignments.values[i].assignment.target_vertex);
+        for (auto i = assignments_size; i < assignments.size(); ++i)
+            assigned.emplace_back(assignments[i].assignment.pattern_vertex, assignments[i].assignment.target_vertex);
         auto cube = _split_proof->cube(assigned);
         for (auto & [key, node] : child_entries) {
             auto contribution = -1 == node ? cube : _split_proof->conjunction({cube, node});
-            contributions[key].emplace_back(int(assignments.values[assignments_size].assignment.target_vertex), contribution);
+            contributions[key].emplace_back(int(assignments[assignments_size].assignment.target_vertex), contribution);
             gates.push_back(_split_proof->gate(contribution));
         }
     }
@@ -553,7 +553,7 @@ auto HomomorphismSearcher::finish_statement_node(const HomomorphismAssignments &
 auto HomomorphismSearcher::footprint(const HomomorphismAssignments & assignments) const -> vector<int>
 {
     vector<int> key(_table->vertices.size(), -1);
-    for (auto & a : assignments.values)
+    for (auto & a : assignments)
         if (auto i = _table->index_of(a.assignment.pattern_vertex))
             key[*i] = _table->image(*i, int(a.assignment.target_vertex));
     return key;
@@ -621,12 +621,12 @@ auto HomomorphismSearcher::count_last_vertex(HomomorphismAssignments & assignmen
     // each child's node is the cube of its decision alone, under its footprint.
     if (_split_proof) {
         std::map<vector<int>, vector<pair<int, int>>> contributions;
-        auto assignments_size = assignments.values.size();
+        auto assignments_size = assignments.size();
         for (auto t : last.values) {
-            assignments.values.push_back({{last.v, unsigned(t)}, true, 0, int(last.count)});
+            assignments.decide({last.v, unsigned(t)}, 0, int(last.count));
             _entries = {{_table ? footprint(assignments) : vector<int>{}, -1}};
             add_contributions(assignments, assignments_size, contributions);
-            assignments.values.resize(assignments_size);
+            assignments.undo_to(assignments_size);
         }
         finish_statement_node(assignments, last.v, contributions);
     }
@@ -637,17 +637,16 @@ auto HomomorphismSearcher::count_last_vertex(HomomorphismAssignments & assignmen
 auto HomomorphismSearcher::solution_in_proof_form(const HomomorphismAssignments & assignments) const -> vector<pair<NamedVertex, NamedVertex>>
 {
     vector<pair<NamedVertex, NamedVertex>> solution;
-    for (auto & a : assignments.values)
-        if (solution.end() == find_if(solution.begin(), solution.end(), [&](const auto & t) { return unsigned(t.first.first) == a.assignment.pattern_vertex; }))
-            solution.emplace_back(
-                model.pattern_vertex_for_proof(a.assignment.pattern_vertex),
-                model.target_vertex_for_proof(a.assignment.target_vertex));
+    for (auto & a : assignments)
+        solution.emplace_back(
+            model.pattern_vertex_for_proof(a.assignment.pattern_vertex),
+            model.target_vertex_for_proof(a.assignment.target_vertex));
     return solution;
 }
 
 auto HomomorphismSearcher::expand_to_full_result(const HomomorphismAssignments & assignments, VertexToVertexMapping & mapping) -> void
 {
-    for (auto & a : assignments.values)
+    for (auto & a : assignments)
         mapping.emplace(a.assignment.pattern_vertex, a.assignment.target_vertex);
 }
 
@@ -656,7 +655,7 @@ auto HomomorphismSearcher::save_result(const HomomorphismAssignments & assignmen
     expand_to_full_result(assignments, result.mapping);
 
     string where = "where =";
-    for (auto & a : assignments.values)
+    for (auto & a : assignments)
         where.append(" " + to_string(a.discrepancy_count) + "/" + to_string(a.choice_count));
     result.extra_stats.push_back(where);
 }
@@ -852,10 +851,10 @@ auto HomomorphismSearcher::restarting_search(
         }
 
         // modified in-place by appending, we can restore by shrinking
-        auto assignments_size = assignments.values.size();
+        auto assignments_size = assignments.size();
 
         // make the assignment
-        assignments.values.push_back({{branch_domain->v, unsigned(*f_v)}, true, discrepancy_count, int(branch_v_end)});
+        assignments.decide({branch_domain->v, unsigned(*f_v)}, discrepancy_count, int(branch_v_end));
 
         // set up new domains
         Domains new_domains = copy_nonfixed_domains_and_make_assignment(domains, branch_domain->v, *f_v);
@@ -869,7 +868,7 @@ auto HomomorphismSearcher::restarting_search(
             if (proof)
                 model.proofs()->propagation_failure(assignments_as_proof_decisions(assignments), int(branch_domain->v), int(*f_v));
 
-            assignments.values.resize(assignments_size);
+            assignments.undo_to(assignments_size);
             actually_hit_a_failure = true;
 
             continue;
@@ -895,13 +894,13 @@ auto HomomorphismSearcher::restarting_search(
 
         case SearchResult::Restart:
             // restore assignments before posting nogoods, it's easier
-            assignments.values.resize(assignments_size);
+            assignments.undo_to(assignments_size);
 
             // post nogoods for everything we've done so far
             for (auto l = branch_v.begin(); l != f_v; ++l) {
-                assignments.values.push_back({{branch_domain->v, unsigned(*l)}, true, -2, -2});
+                assignments.decide({branch_domain->v, unsigned(*l)}, -2, -2);
                 post_nogood(assignments);
-                assignments.values.pop_back();
+                assignments.undo_to(assignments_size);
             }
 
             return SearchResult::Restart;
@@ -921,7 +920,7 @@ auto HomomorphismSearcher::restarting_search(
             }
 
             // restore assignments
-            assignments.values.resize(assignments_size);
+            assignments.undo_to(assignments_size);
             break;
 
         case SearchResult::Unsatisfiable:
@@ -939,7 +938,7 @@ auto HomomorphismSearcher::restarting_search(
             }
 
             // restore assignments
-            assignments.values.resize(assignments_size);
+            assignments.undo_to(assignments_size);
             actually_hit_a_failure = true;
             break;
         }
@@ -1244,7 +1243,7 @@ auto HomomorphismSearcher::split_into_components(
         else {
             // The enclosing table's vertices are either assigned already, or in layout.
             vector<int> key(enclosing->vertices.size(), -1);
-            for (auto & a : assignments.values)
+            for (auto & a : assignments)
                 if (auto e = enclosing->index_of(a.assignment.pattern_vertex))
                     key[*e] = enclosing->image(*e, int(a.assignment.target_vertex));
             vector<unsigned> layout_to_enclosing;
@@ -1430,7 +1429,7 @@ auto HomomorphismSearcher::split_into_components(
         Aborted,
         TooLarge
     };
-    const auto assignments_size = assignments.values.size();
+    const auto assignments_size = assignments.size();
     const auto nodes_before = nodes, pairs_before = _combining_pairs, entries_before = _table_entries;
     const auto wasted_nodes_before = _wasted_nodes, wasted_pairs_before = _wasted_pairs, wasted_work_before = _wasted_work;
     bool too_many_pairs = false;
@@ -1505,7 +1504,7 @@ auto HomomorphismSearcher::split_into_components(
                     searched.assumption = domain_assumption(component_vertices);
                     if (proof)
                         outer_assumption = proof->set_split_assumption(searched.assumption);
-                    _decision_base = assignments.values.size();
+                    _decision_base = assignments.size();
                 }
 
                 _table = &table;
@@ -1522,7 +1521,7 @@ auto HomomorphismSearcher::split_into_components(
                 case SearchResult::Aborted:
                     return Outcome::Aborted;
                 case SearchResult::SplitTooLarge:
-                    assignments.values.resize(assignments_size);
+                    assignments.undo_to(assignments_size);
                     return Outcome::TooLarge;
                 case SearchResult::Unsatisfiable:
                 case SearchResult::SatisfiableButKeepGoing:
@@ -2118,7 +2117,7 @@ auto HomomorphismSearcher::post_nogood(const HomomorphismAssignments & assignmen
 
     Nogood<HomomorphismAssignment> nogood;
 
-    for (auto & a : assignments.values)
+    for (auto & a : assignments)
         if (a.is_decision)
             nogood.literals.emplace_back(a.assignment);
 
@@ -2532,7 +2531,7 @@ auto HomomorphismSearcher::propagate_occur_less_thans(
         build_occurs(b);
     }
 
-    for (auto & a : assignments.values)
+    for (auto & a : assignments)
         if (occurs[a.assignment.target_vertex])
             occurs[a.assignment.target_vertex]->set(a.assignment.pattern_vertex);
 
@@ -2587,7 +2586,7 @@ auto HomomorphismSearcher::propagate_occur_less_thans(
                 }
             }
 
-            for (auto & d : assignments.values)
+            for (auto & d : assignments)
                 if (d.assignment.pattern_vertex < current_assignment->pattern_vertex && a == d.assignment.target_vertex)
                     saw_an_a = true;
 
@@ -2604,7 +2603,7 @@ auto HomomorphismSearcher::propagate(bool initial, Domains & new_domains, Homomo
     // nogoods might be watching things in initial assignments. this is possibly not the
     // best place to put this...
     if (initial && might_have_watches(params)) {
-        for (auto & a : assignments.values) {
+        for (auto & a : assignments) {
             HomomorphismAssignment current_assignment = {a.assignment.pattern_vertex, a.assignment.target_vertex};
             bool wipeout = false;
             watches.propagate(
@@ -2647,7 +2646,7 @@ auto HomomorphismSearcher::propagate(bool initial, Domains & new_domains, Homomo
 
             // ok, make the assignment
             branch_domain->fixed = true;
-            assignments.values.push_back({*current_assignment, false, -1, -1});
+            assignments.propagated(*current_assignment);
 
             if (proof) {
                 if (auto hp = model.proofs()) {
