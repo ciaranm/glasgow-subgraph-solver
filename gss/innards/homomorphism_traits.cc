@@ -84,7 +84,9 @@ auto gss::innards::degree_and_nds_are_exact(const HomomorphismParams & params, u
     // full injectivity: an injection between equal-sized vertex sets is onto. Under merely
     // local injectivity the mapping can collide, so a degree-d pattern vertex may map to a
     // higher-degree target (only deg(image) >= d is required), and demanding equality
-    // wrongly prunes those (issue #58).
+    // wrongly prunes those (issue #58). With proofs, a target vertex with the higher degree or
+    // sequence is refuted through the inverse mapping, which is also an induced injective
+    // mapping when the sizes are equal (#122; see dev_docs/proof-logging.md).
     return params.induced && pattern_size == target_size && params.injectivity == Injectivity::Injective;
 }
 

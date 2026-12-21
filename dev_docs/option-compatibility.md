@@ -66,7 +66,7 @@ place to look. `has_loops` means *either* graph has a self-loop.
 | k4 graph (`--k4`) | supplementals on, not non-injective, not (locally injective and loops), **neither graph directed** | #97 |
 | extra shape graphs (`--shape`) | supplementals on, fully injective | #99 |
 | degree and NDS | not non-injective, not (locally injective and loops) | #58 |
-| degree and NDS *exactly* | induced, equal sizes, fully injective | a bijection is forced only then |
+| degree and NDS *exactly* | induced, equal sizes, fully injective | a bijection is forced only then; proved by running the degree and NDS arguments on the inverse mapping (#122) |
 | whole-instance degree sequence | fully injective | |
 | clique-size constraints (`--cliques`) | fully injective, **or** no loops | #91 |
 | …on supplementals | as above, and not non-injective | #91 |

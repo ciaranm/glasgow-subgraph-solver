@@ -505,6 +505,10 @@ auto HomomorphismModel::_check_degree_compatibility(
                         co_p.push_back(int(q));
                 _imp->proofs->incompatible_by_non_degrees(p, co_p, t, co_t);
             }
+            else if (_imp->proof)
+                // and in a supplemental graph, t has more neighbours than p, so with the
+                // sizes equal, the inverse mapping fails the degree rule
+                _imp->proofs->incompatible_by_reverse_degrees(_imp->graphs, max_graphs, g, p, t);
             if (_imp->params.record_filter_activations)
                 ++_imp->filter_activations.degree[g];
             return false;
@@ -573,6 +577,9 @@ auto HomomorphismModel::_check_degree_compatibility(
                 return false;
             }
             else if (degree_and_nds_are_exact(_imp->params, pattern_size, target_size) && targets_ndss.at(g).at(t)->at(x) != patterns_ndss.at(g).at(p).at(x)) {
+                // t's sequence is the higher one here, so the inverse mapping fails NDS
+                if (_imp->proof)
+                    _imp->proofs->incompatible_by_reverse_nds(_imp->graphs, max_graphs, g, p, t, x);
                 if (_imp->params.record_filter_activations)
                     ++_imp->filter_activations.nds;
                 return false;

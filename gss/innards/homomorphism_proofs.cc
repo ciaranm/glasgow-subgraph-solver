@@ -314,6 +314,310 @@ auto HomomorphismProofs::incompatible_by_non_degrees(int p, const std::vector<in
     _proof->emit_proof_directive("del id " + std::to_string(ia_line - 1) + " ;");
 }
 
+auto HomomorphismProofs::surjectivity_label(int z, int restore_level) -> const std::string &
+{
+    if (auto it = _surjectivity_labels.find(z); it != _surjectivity_labels.end())
+        return it->second;
+
+    // every pattern vertex has a value, and no value other than z has two pattern vertices,
+    // so with equal sizes z has at least one
+    std::string pol = "pol";
+    for (unsigned b = 0; b < _pattern_names.size(); ++b) {
+        pol += " " + _proof->at_least_one_value_label(int(b));
+        if (b != 0)
+            pol += " +";
+    }
+    for (unsigned w = 0; w < _target_names.size(); ++w)
+        if (int(w) != z)
+            pol += " " + _proof->injectivity_label(int(w)) + " +";
+    pol += " ;";
+
+    std::string label = "@sur" + _target_names[z];
+    _proof->emit_proof_directive("setlvl 0;");
+    _proof->emit_proof_line(label + " " + pol);
+    _proof->emit_proof_directive("setlvl " + std::to_string(restore_level) + ";");
+    return _surjectivity_labels.emplace(z, label).first->second;
+}
+
+auto HomomorphismProofs::reverse_adjacency_label(const ProcessedGraphsData & graphs, unsigned max_graphs, int p, int t, int z,
+    int restore_level) -> const std::string &
+{
+    auto key = std::tuple{p, t, z};
+    if (auto it = _reverse_adjacency_labels.find(key); it != _reverse_adjacency_labels.end())
+        return it->second;
+
+    if (z == t || ! graphs.target_graph_rows[t * max_graphs + 0].test(z))
+        throw ProofError{"Oops, there's a bug: reverse adjacency for a non-edge"};
+
+    // If p is at t, it is nowhere else, so not at z. Every other non-neighbour b of p is at a
+    // non-neighbour of z, by the induced non-adjacency row for b and p (from b's side), so not
+    // at z either. So by surjectivity, z's preimage is a neighbour of p. Unit propagation.
+    surjectivity_label(z, restore_level);
+    std::string line = "rup 1 ~x" + _proof->variable_name(p, t);
+    for (auto b : graphs.pattern_graph_rows[p * max_graphs + 0])
+        if (int(b) != p)
+            line += " 1 x" + _proof->variable_name(int(b), z);
+    line += " >= 1 ;";
+
+    std::string label = "@rev" + _pattern_names[p] + "_" + _target_names[t] + "_" + _target_names[z];
+    _proof->emit_proof_directive("setlvl 0;");
+    _proof->emit_proof_line(label + " " + line);
+    _proof->emit_proof_directive("setlvl " + std::to_string(restore_level) + ";");
+    return _reverse_adjacency_labels.emplace(key, label).first->second;
+}
+
+auto HomomorphismProofs::reverse_supplemental(const ProcessedGraphsData & graphs, unsigned max_graphs, unsigned g, int p, int t, int u,
+    int scratch) -> std::string
+{
+    if (0 == g)
+        return reverse_adjacency_label(graphs, max_graphs, p, t, u, scratch);
+
+    // the neighbours of a vertex other than itself, which is what the supplemental graphs
+    // were built from (they are built before the loops go back into the rows)
+    auto pattern_neighbours = [&](int v) {
+        std::vector<int> result;
+        for (auto w : graphs.pattern_graph_rows[v * max_graphs + 0])
+            if (int(w) != v)
+                result.push_back(int(w));
+        return result;
+    };
+    auto rev = [&](int a, int b, int c) -> std::string { return reverse_adjacency_label(graphs, max_graphs, a, b, c, scratch); };
+    auto x = [&](int a, int b) -> const std::string & { return _proof->variable_name(a, b); };
+    auto ia_onto = [&](const std::set<int> & qs, long from) {
+        std::string line = "ia 1 ~x" + x(p, t);
+        for (auto & q : qs)
+            line += " 1 x" + x(q, u);
+        return _proof->emit_proof_line(line + " >= 1 : " + std::to_string(from) + " ;");
+    };
+    // u's preimage is not p, since p is at t
+    auto without_p = [&](std::set<int> & qs, long cur) -> long {
+        if (! qs.erase(p))
+            return cur;
+        _proof->emit_proof_line("pol " + std::to_string(cur) + " " + _proof->at_most_one_value_label(p) + " + s ;");
+        return ia_onto(qs, _proof->current_proof_line());
+    };
+
+    std::set<int> wanted;
+    for (auto q : graphs.pattern_graph_rows[p * max_graphs + g])
+        if (int(q) != p)
+            wanted.insert(int(q));
+
+    auto paths = _reverse_slots.at(g);
+    long cur;
+    if (0 == paths) {
+        // distance 3: follow a shortest path from t to u, one reverse adjacency row per pattern
+        // vertex the preimage might be at so far, as the forward derivation does
+        std::vector<int> parent(_target_names.size(), -1);
+        std::vector<int> frontier{t};
+        parent[t] = t;
+        for (int depth = 0; depth < 3 && parent[u] == -1; ++depth) {
+            std::vector<int> next;
+            for (auto v : frontier)
+                for (auto w : graphs.target_graph_rows[v * max_graphs + 0])
+                    if (parent[w] == -1) {
+                        parent[w] = v;
+                        next.push_back(int(w));
+                    }
+            frontier = std::move(next);
+        }
+        if (parent[u] == -1)
+            throw ProofError{"Oops, there's a bug: no path of length at most three"};
+        std::vector<int> path;
+        for (int v = u; v != t; v = parent[v])
+            path.push_back(v);
+        std::reverse(path.begin(), path.end());
+
+        auto n_p = pattern_neighbours(p);
+        std::set<int> at(n_p.begin(), n_p.end());
+        std::string cur_ref = rev(p, t, path[0]);
+        cur = 0;
+        for (unsigned k = 1; k < path.size(); ++k) {
+            std::string pol = "pol " + cur_ref;
+            for (auto & c : at)
+                pol += " " + rev(c, path[k - 1], path[k]) + " +";
+            _proof->emit_proof_line(pol + " s ;");
+            std::set<int> next;
+            for (auto & c : at)
+                for (auto w : pattern_neighbours(c))
+                    next.insert(w);
+            at = std::move(next);
+            std::string line = "ia 1 ~x" + x(p, t);
+            for (auto & q : at)
+                line += " 1 x" + x(q, path[k]);
+            cur = _proof->emit_proof_line(line + " >= 1 : " + std::to_string(_proof->current_proof_line()) + " ;");
+            cur_ref = std::to_string(cur);
+        }
+        if (path.size() == 1) {
+            // u is a neighbour of t, and the reverse adjacency row says it all
+            std::string line = "ia 1 ~x" + x(p, t);
+            for (auto & q : wanted)
+                line += " 1 x" + x(q, u);
+            return std::to_string(_proof->emit_proof_line(line + " >= 1 : " + cur_ref + " ;"));
+        }
+        cur = without_p(at, cur);
+    }
+    else {
+        // exact paths: the first `paths` common neighbours of t and u have preimages that are
+        // neighbours of p, and u's preimage is a neighbour of each of those, so it is two away
+        // from p. Mirrors emit_exact_path_graph, with reverse adjacency rows in place of the
+        // adjacency rows and the roles of injectivity and at-most-one-value swapped.
+        std::vector<int> zs;
+        for (auto z : graphs.target_graph_rows[t * max_graphs + 0])
+            if (int(z) != t && int(z) != u && graphs.target_graph_rows[u * max_graphs + 0].test(z) && zs.size() < paths)
+                zs.push_back(int(z));
+        if (zs.size() < paths)
+            throw ProofError{"Oops, there's a bug: too few common neighbours for a reverse supplemental"};
+
+        auto n_p = pattern_neighbours(p);
+        std::string pol = "pol";
+        bool first = true;
+        for (auto & z : zs) {
+            pol += " " + rev(p, t, z);
+            if (! first)
+                pol += " +";
+            first = false;
+        }
+        for (auto & z : zs)
+            for (auto & b : n_p)
+                pol += " " + rev(b, z, u) + " +";
+        _proof->emit_proof_line(pol + " s ;");
+
+        std::set<int> two_away;
+        for (auto & b : n_p)
+            for (auto q : pattern_neighbours(b))
+                two_away.insert(q);
+        cur = without_p(two_away, ia_onto(two_away, _proof->current_proof_line()));
+
+        // and cancel anything two away from p by too few paths: its common neighbours with p
+        // would need to be the preimages of all of the z's
+        std::vector<long> to_add{cur};
+        for (auto & q : two_away) {
+            if (wanted.contains(q))
+                continue;
+            std::string pol2 = "pol";
+            bool first2 = true;
+            for (auto & z : zs) {
+                pol2 += " " + rev(p, t, z);
+                if (! first2)
+                    pol2 += " +";
+                first2 = false;
+                pol2 += " " + rev(q, u, z) + " + " + _proof->injectivity_label(z) + " +";
+            }
+            for (auto b : graphs.pattern_graph_rows[p * max_graphs + 0])
+                if (int(b) != p && int(b) != q && graphs.pattern_graph_rows[q * max_graphs + 0].test(b))
+                    pol2 += " " + _proof->at_most_one_value_label(int(b)) + " +";
+            _proof->emit_proof_line(pol2 + " s ;");
+            to_add.push_back(_proof->emit_proof_line("ia 1 ~x" + x(p, t) + " 1 ~x" + x(q, u) + " >= 1 : " +
+                std::to_string(_proof->current_proof_line()) + " ;"));
+        }
+        if (to_add.size() > 1) {
+            std::string pol3 = "pol";
+            for (unsigned i = 0; i < to_add.size(); ++i)
+                pol3 += " " + std::to_string(to_add[i]) + (i == 0 ? "" : " +");
+            cur = _proof->emit_proof_line(pol3 + " s ;");
+        }
+    }
+
+    return std::to_string(ia_onto(wanted, cur));
+}
+
+auto HomomorphismProofs::incompatible_by_reverse_degrees(const ProcessedGraphsData & graphs, unsigned max_graphs, unsigned g, int p, int t) -> bool
+{
+    if (graphs.directed || (g != 0 && ! _reverse_slots.contains(g)))
+        return false;
+
+    std::vector<int> p_row, t_row;
+    for (auto q : graphs.pattern_graph_rows[p * max_graphs + g])
+        if (int(q) != p)
+            p_row.push_back(int(q));
+    for (auto u : graphs.target_graph_rows[t * max_graphs + g])
+        if (int(u) != t)
+            t_row.push_back(int(u));
+    // the diagonals agree, since the original graph's degrees do
+    if (t_row.size() <= p_row.size())
+        return false;
+
+    _proof->emit_proof_directive("% cannot map " + _pattern_names[p] + " to " + _target_names[t] +
+        " due to reverse degrees in graph pairs " + std::to_string(g));
+
+    // if p is at t, then t's neighbours in graph g have distinct preimages among p's
+    int level = _proof->active_level();
+    int scratch = level + 1;
+    _proof->emit_proof_directive("setlvl " + std::to_string(scratch) + ";");
+    std::string pol = "pol";
+    for (unsigned i = 0; i <= p_row.size(); ++i)
+        pol += " " + reverse_supplemental(graphs, max_graphs, g, p, t, t_row[i], scratch) + (i == 0 ? "" : " +");
+    for (auto & q : p_row)
+        pol += " " + _proof->at_most_one_value_label(q) + " +";
+    auto sum_line = _proof->emit_proof_line(pol + " s ;");
+
+    _proof->emit_proof_directive("setlvl " + std::to_string(level) + ";");
+    _eliminations.emplace(std::pair{p, t},
+        _proof->emit_proof_line("ia 1 ~x" + _proof->variable_name(p, t) + " >= 1 : " + std::to_string(sum_line) + " ;"));
+    _proof->wipe_level(scratch);
+    return true;
+}
+
+auto HomomorphismProofs::incompatible_by_reverse_nds(const ProcessedGraphsData & graphs, unsigned max_graphs, unsigned g, int p, int t,
+    unsigned x) -> bool
+{
+    if (graphs.directed || (g != 0 && ! _reverse_slots.contains(g)))
+        return false;
+
+    // the sequences as the model built them: each neighbour in graph g with its degree there
+    std::vector<std::pair<int, unsigned>> p_nds, t_nds;
+    for (auto w : graphs.pattern_graph_rows[p * max_graphs + g])
+        p_nds.emplace_back(int(w), graphs.patterns_degrees[g][w]);
+    for (auto w : graphs.target_graph_rows[t * max_graphs + g])
+        t_nds.emplace_back(int(w), graphs.targets_degrees[g][w]);
+    auto by_degree = [](const auto & a, const auto & b) { return a.second > b.second; };
+    std::sort(p_nds.begin(), p_nds.end(), by_degree);
+    std::sort(t_nds.begin(), t_nds.end(), by_degree);
+    if (x >= p_nds.size() || x >= t_nds.size() || t_nds[x].second <= p_nds[x].second)
+        return false;
+
+    // t's first x + 1 neighbours all have a higher degree than p's x'th, so their preimages,
+    // which are distinct and among p's neighbours, have that higher degree too (anything else
+    // is already eliminated by degrees), and at most x of p's neighbours do. p and t pair up
+    // with each other, and are in neither list.
+    unsigned threshold = p_nds[x].second;
+    std::vector<int> us, higher, lower;
+    for (unsigned y = 0; y <= x; ++y)
+        if (t_nds[y].first != t)
+            us.push_back(t_nds[y].first);
+    for (auto & [q, d] : p_nds)
+        if (q != p)
+            (d > threshold ? higher : lower).push_back(q);
+    if (us.size() <= higher.size())
+        return false;
+
+    for (auto & u : us)
+        for (auto & q : lower)
+            need_elimination(q, u);
+
+    _proof->emit_proof_directive("% cannot map " + _pattern_names[p] + " to " + _target_names[t] +
+        " due to reverse nds in graph pairs " + std::to_string(g));
+
+    int level = _proof->active_level();
+    int scratch = level + 1;
+    _proof->emit_proof_directive("setlvl " + std::to_string(scratch) + ";");
+    std::string pol = "pol";
+    for (unsigned i = 0; i < us.size(); ++i)
+        pol += " " + reverse_supplemental(graphs, max_graphs, g, p, t, us[i], scratch) + (i == 0 ? "" : " +");
+    for (auto & q : higher)
+        pol += " " + _proof->at_most_one_value_label(q) + " +";
+    for (auto & u : us)
+        for (auto & q : lower)
+            pol += " " + std::to_string(_eliminations.at(std::pair{q, u})) + " +";
+    auto sum_line = _proof->emit_proof_line(pol + " s ;");
+
+    _proof->emit_proof_directive("setlvl " + std::to_string(level) + ";");
+    _eliminations.emplace(std::pair{p, t},
+        _proof->emit_proof_line("ia 1 ~x" + _proof->variable_name(p, t) + " >= 1 : " + std::to_string(sum_line) + " ;"));
+    _proof->wipe_level(scratch);
+    return true;
+}
+
 auto HomomorphismProofs::incompatible_by_degrees(int g, int p, const std::vector<int> & n_p, int t, const std::vector<int> & n_t) -> void
 {
     auto & adjacency = _adjacency;
@@ -568,6 +872,9 @@ auto HomomorphismProofs::prove_exact_path_graphs(const ProcessedGraphsData & gra
 
     std::set<std::pair<int, int>> covered;
 
+    for (auto & [index, slot] : exact_path_index_and_slot)
+        _reverse_slots[slot] = unsigned(index);
+
     // What a lazy supplemental needs to know about its target vertex depends only on the
     // slot and t, not on the pattern edge, so it is built once per (slot, t) and shared by
     // every pattern edge's closure. Copying it into each closure took memory proportional to
@@ -764,6 +1071,8 @@ auto HomomorphismProofs::prove_distance3_graphs(const ProcessedGraphsData & grap
 {
     const unsigned pattern_size = _pattern_names.size();
     const unsigned target_size = _target_names.size();
+
+    _reverse_slots[slot] = 0;
 
     // the vertices within distance 1, 2 and 3 of t depend only on t, so they are built once
     // per t and shared by every pattern edge's closure (see prove_exact_path_graphs).

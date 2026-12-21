@@ -85,6 +85,18 @@ namespace gss::innards
         // block of already-eliminated cells; need_elimination fills any that are still missing.
         std::map<std::pair<int, int>, long> _eliminations;
 
+        // The exact degree and NDS rules (induced, equal sizes) run the forward pigeonholes on
+        // the inverse mapping, which is itself an induced injective mapping when the sizes are
+        // equal. What that needs, besides the model: surjectivity, every target vertex has a
+        // preimage (_surjectivity_labels, by target vertex, derived when first wanted); reverse
+        // adjacency rows, if p is at t and z is a neighbour of t then z's preimage is a
+        // neighbour of p (_reverse_adjacency_labels, keyed (p, t, z)); and, for each
+        // supplemental slot the reverse rows can be derived for, how
+        // (_reverse_slots: the exact-path threshold, or 0 for distance 3).
+        std::map<int, std::string> _surjectivity_labels;
+        std::map<std::tuple<int, int, int>, std::string> _reverse_adjacency_labels;
+        std::map<unsigned, unsigned> _reverse_slots;
+
         // State for the pattern-is-a-clique shortcut (see prepare_clique_shortcut): the "t is
         // used" variable names, the line saying a used t has some pattern vertex mapped to it,
         // and, per target vertex a once first needed, the k lines "p -> a means no
@@ -97,6 +109,18 @@ namespace gss::innards
         // Ensure p->t is eliminated (as a scratch unit at the root level), for the NDS
         // pigeonhole to cite; a no-op if it already is.
         auto need_elimination(int p, int t) -> void;
+
+        // For the inverse mapping, emitted at level 0 when first wanted (restore_level is the
+        // level to return to afterwards). The reverse adjacency row needs z adjacent to t.
+        auto surjectivity_label(int z, int restore_level) -> const std::string &;
+        auto reverse_adjacency_label(const ProcessedGraphsData & graphs, unsigned max_graphs, int p, int t, int z,
+            int restore_level) -> const std::string &;
+
+        // The reverse supplemental row for slot g: if p is at t, then u's preimage is in
+        // P_g(p) other than p, for u in T_g(t) other than t. For g = 0 it is the reverse
+        // adjacency row; otherwise it is derived at the scratch level and its line returned.
+        auto reverse_supplemental(const ProcessedGraphsData & graphs, unsigned max_graphs, unsigned g, int p, int t, int u,
+            int scratch) -> std::string;
 
         // Register a supplemental derivation to be emitted lazily (no-op if already pending
         // or already emitted): key is (g,p,q,t), antecedent is (p,t).
@@ -275,6 +299,14 @@ namespace gss::innards
         // are the values the induced non-adjacency rows leave them, t's non-neighbours (with t
         // itself when it has no loop).
         auto incompatible_by_non_degrees(int p, const std::vector<int> & co_p, int t, const std::vector<int> & co_t) -> void;
+
+        // Induced, equal sizes, undirected: t has more neighbours than p in graph g > 0, or a
+        // higher x'th neighbourhood degree in graph g. Proved by the degree or NDS pigeonhole
+        // run on the inverse mapping. Returns false, having emitted nothing, if slot g has no
+        // reverse derivation (or the graphs are directed), which leaves the removal unproved.
+        auto incompatible_by_reverse_degrees(const ProcessedGraphsData & graphs, unsigned max_graphs, unsigned g, int p, int t) -> bool;
+        auto incompatible_by_reverse_nds(const ProcessedGraphsData & graphs, unsigned max_graphs, unsigned g, int p, int t,
+            unsigned x) -> bool;
 
         // Refute p->t by a degree pigeonhole in graph pair g: mapping p to t would need p's n_p
         // neighbours to occupy distinct neighbours of t (n_t), but there are too few. Sums the
