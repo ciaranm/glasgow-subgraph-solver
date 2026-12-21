@@ -9,8 +9,11 @@
 #include <gss/innards/processed_graphs_data.hh>
 #include <gss/innards/supplemental_graphs.hh>
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
+#include <iterator>
+#include <limits>
 #include <list>
 #include <map>
 #include <set>
@@ -70,11 +73,60 @@ namespace
         const std::tuple<std::unique_ptr<InputGraph>, bool, int> * extra_shape = nullptr;
     };
 
-    auto make_shape_graph_plan(const HomomorphismParams & params, bool has_loops, bool directed) -> vector<ShapeGraphSpec>
+    // Whether supplemental graphs that can do nothing may be dropped. When the degrees must
+    // match exactly, a graph that another dominates can still remove a value by having a
+    // target degree that is too large, and an empty one by having any target edges at all.
+    // The clique-size filter on supplementals bounds its searches, so dominance is not
+    // enough to say that it gives nothing new; it is off by default.
+    auto may_drop_useless_supplementals(const HomomorphismParams & params, const InputGraph & pattern, const InputGraph & target) -> bool
+    {
+        return ! degree_and_nds_are_exact(params, pattern.size(), target.size()) &&
+            ! supports_clique_size_constraints_on_supplementals(params, pattern.loopy() || target.loopy());
+    }
+
+    // How many exact-path graphs to build. Exact-path graph c relates two distinct vertices
+    // with at least c common neighbours, and, undirected, a vertex to itself when it has at
+    // least c neighbours (loops aside). If no two distinct pattern vertices have c common
+    // neighbours, its pattern side is empty but for the diagonal, and its target side has t
+    // in T_c(t) whenever T_c(t) is not empty. Then g = c can only remove p from t's domain
+    // when p has degree at least c and t degree less than c, which the original graph's
+    // degree check removes first, so it is one that
+    // HomomorphismModel::_drop_useless_supplementals would drop. Since that is known from
+    // the pattern alone, those graphs are not allocated at all.
+    auto exact_path_graphs_needed(const HomomorphismParams & params, const InputGraph & pattern, const InputGraph & target) -> unsigned
+    {
+        unsigned wanted = params.number_of_exact_path_graphs;
+        if (! supports_exact_path_graphs(params, pattern.loopy() || target.loopy()) || ! may_drop_useless_supplementals(params, pattern, target) ||
+            pattern.directed() || target.directed())
+            return wanted;
+
+        unsigned size = pattern.size(), largest = 0;
+        vector<vector<int>> neighbours(size);
+        pattern.for_each_edge([&](int f, int t, string_view) {
+            if (f != t)
+                neighbours[f].push_back(t);
+        });
+        vector<unsigned> count(size, 0);
+        vector<unsigned> touched;
+        for (unsigned s = 0; s < size && largest < wanted; ++s) {
+            for (auto c : neighbours[s])
+                for (auto t : neighbours[c])
+                    if (unsigned(t) != s && 0 == count[t]++)
+                        touched.push_back(t);
+            for (auto t : touched) {
+                largest = max(largest, count[t]);
+                count[t] = 0;
+            }
+            touched.clear();
+        }
+        return std::min(wanted, largest);
+    }
+
+    auto make_shape_graph_plan(const HomomorphismParams & params, bool has_loops, bool directed, unsigned exact_path_graphs) -> vector<ShapeGraphSpec>
     {
         vector<ShapeGraphSpec> plan;
-        if (supports_exact_path_graphs(params, has_loops))
-            plan.push_back({ShapeGraphSpec::Kind::ExactPath, unsigned(params.number_of_exact_path_graphs)});
+        if (supports_exact_path_graphs(params, has_loops) && exact_path_graphs > 0)
+            plan.push_back({ShapeGraphSpec::Kind::ExactPath, exact_path_graphs});
         if (supports_distance2_graphs(params, has_loops))
             plan.push_back({ShapeGraphSpec::Kind::Distance2, 1});
         if (supports_distance3_graphs(params))
@@ -89,10 +141,10 @@ namespace
 
     // The original graph plus every slot the plan allocates: this is the bitset stride
     // (max_graphs), computed once at construction so the graph rows can be sized.
-    auto number_of_shape_graphs(const HomomorphismParams & params, bool has_loops, bool directed) -> unsigned
+    auto number_of_shape_graphs(const HomomorphismParams & params, bool has_loops, bool directed, unsigned exact_path_graphs) -> unsigned
     {
         unsigned n = 1;
-        for (const auto & spec : make_shape_graph_plan(params, has_loops, directed))
+        for (const auto & spec : make_shape_graph_plan(params, has_loops, directed, exact_path_graphs))
             n += spec.slot_count;
         return n;
     }
@@ -108,6 +160,21 @@ struct HomomorphismModel::Imp
     ProcessedGraphsData graphs;
 
     bool has_less_thans = false, has_occur_less_thans = false;
+
+    // The supplemental graphs dropped by _drop_useless_supplementals, by name, and by slot
+    // (so that the degree and NDS checks can pass over them).
+    vector<pair<unsigned, string>> dropped_supplemental_graph_names;
+    vector<char> dropped;
+
+    // The exact-path graphs that were not worth allocating a slot for, by name.
+    vector<string> unallocated_exact_path_graph_names;
+
+    // How many exact-path graphs are built (see exact_path_graphs_needed).
+    unsigned exact_path_graphs = 0;
+
+    // Whether supplemental graphs that can do nothing may be dropped (see
+    // may_drop_useless_supplementals).
+    bool may_drop_useless_supplementals = false;
 
     // The solver-proofs middle layer (owns vertex naming + hom-specific derivations).
     // Non-owning: it is created and owned by the solve pipeline (so it can emit the model
@@ -133,16 +200,28 @@ struct HomomorphismModel::Imp
 
 HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph & pattern, const HomomorphismParams & params,
     const std::shared_ptr<Proof> & proof, HomomorphismProofs * proofs) :
+    HomomorphismModel(target, pattern, params, proof, proofs, exact_path_graphs_needed(params, pattern, target))
+{
+}
+
+HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph & pattern, const HomomorphismParams & params,
+    const std::shared_ptr<Proof> & proof, HomomorphismProofs * proofs, unsigned exact_path_graphs) :
     _imp(make_unique<Imp>(params, proof, proofs,
-        number_of_shape_graphs(params, pattern.loopy() || target.loopy(), pattern.directed() || target.directed()))),
-    max_graphs(number_of_shape_graphs(params, pattern.loopy() || target.loopy(), pattern.directed() || target.directed())),
+        number_of_shape_graphs(params, pattern.loopy() || target.loopy(), pattern.directed() || target.directed(), exact_path_graphs))),
+    max_graphs(number_of_shape_graphs(params, pattern.loopy() || target.loopy(), pattern.directed() || target.directed(), exact_path_graphs)),
     pattern_size(pattern.size()),
     target_size(target.size())
 {
     _imp->graphs.has_loops = pattern.loopy() || target.loopy();
+    _imp->exact_path_graphs = exact_path_graphs;
+    _imp->may_drop_useless_supplementals = may_drop_useless_supplementals(params, pattern, target);
+    if (supports_exact_path_graphs(params, _imp->graphs.has_loops))
+        for (int c = exact_path_graphs + 1; c <= params.number_of_exact_path_graphs; ++c)
+            _imp->unallocated_exact_path_graph_names.push_back("exact_path_" + to_string(c));
 
     _imp->graphs.patterns_degrees.resize(max_graphs);
     _imp->graphs.targets_degrees.resize(max_graphs);
+    _imp->dropped.assign(max_graphs, 0);
 
     if (max_graphs > 8 * sizeof(PatternAdjacencyBitsType))
         throw UnsupportedConfiguration{"Supplemental graphs won't fit in the chosen bitset size"};
@@ -379,6 +458,8 @@ auto HomomorphismModel::_check_degree_compatibility(
         return true;
 
     for (unsigned g = 0; g < graphs_to_consider; ++g) {
+        if (_imp->dropped[g])
+            continue;
         if (target_degree(g, t) < pattern_degree(g, p)) {
             // not ok, degrees differ
             if (_imp->proof) {
@@ -421,6 +502,8 @@ auto HomomorphismModel::_check_degree_compatibility(
     // full compare of neighbourhood degree sequences
     if (! targets_ndss.at(0).at(t)) {
         for (unsigned g = 0; g < graphs_to_consider; ++g) {
+            if (_imp->dropped[g])
+                continue;
             targets_ndss.at(g).at(t) = vector<int>{};
             for (auto j : target_graph_row(g, t))
                 targets_ndss.at(g).at(t)->push_back(target_degree(g, j));
@@ -429,6 +512,8 @@ auto HomomorphismModel::_check_degree_compatibility(
     }
 
     for (unsigned g = 0; g < graphs_to_consider; ++g) {
+        if (_imp->dropped[g])
+            continue;
         for (unsigned x = 0; x < patterns_ndss.at(g).at(p).size(); ++x) {
             if (targets_ndss.at(g).at(t)->at(x) < patterns_ndss.at(g).at(p).at(x)) {
                 if (_imp->proof) {
@@ -503,6 +588,8 @@ auto HomomorphismModel::initialise_domains(vector<HomomorphismDomain> & domains,
         }
 
         for (unsigned g = 0; g < max_graphs_for_degree_things; ++g) {
+            if (_imp->dropped[g])
+                continue;
             for (unsigned i = 0; i < pattern_size; ++i) {
                 for (auto j : pattern_graph_row(g, i))
                     patterns_ndss.at(g).at(i).push_back(pattern_degree(g, j));
@@ -629,6 +716,8 @@ auto HomomorphismModel::tighten_domains_with_supplementals(vector<HomomorphismDo
         }
 
         for (unsigned g = 0; g < max_graphs_for_degree_things; ++g) {
+            if (_imp->dropped[g])
+                continue;
             for (unsigned i = 0; i < pattern_size; ++i) {
                 for (auto j : pattern_graph_row(g, i))
                     patterns_ndss.at(g).at(i).push_back(pattern_degree(g, j));
@@ -835,49 +924,57 @@ auto HomomorphismModel::build_supplemental_graphs() -> void
     std::set<std::pair<int, int>> exact_path_covered;
 
     // Build every supplemental graph the plan registers, in plan order, each into the
-    // next free slot(s), then (when proving) derive it through the solver-proofs layer.
-    // The plan also fixes max_graphs, so the bump counters land exactly on max_graphs at
-    // the end (checked below).
-    for (const auto & spec : make_shape_graph_plan(_imp->params, _imp->graphs.has_loops, _imp->graphs.either_graph_directed)) {
+    // next free slot(s). The plan also fixes max_graphs, so the bump counters land exactly
+    // on max_graphs at the end (checked below). A graph's pattern side is built first: if
+    // every slot of a spec has an empty pattern side, it will be dropped, and its target
+    // side, which is usually the expensive half, is not built at all.
+    auto plan = make_shape_graph_plan(_imp->params, _imp->graphs.has_loops, _imp->graphs.either_graph_directed, _imp->exact_path_graphs);
+    vector<unsigned> first_slots;
+    for (const auto & spec : plan) {
+        first_slots.push_back(next_pattern_supplemental);
         switch (spec.kind) {
         case ShapeGraphSpec::Kind::ExactPath:
-            build_exact_path_graphs(_imp->graphs, pattern_size, next_pattern_supplemental, max_graphs, _imp->params.number_of_exact_path_graphs, _imp->graphs.directed, false, true);
-            build_exact_path_graphs(_imp->graphs, target_size, next_target_supplemental, max_graphs, _imp->params.number_of_exact_path_graphs, _imp->graphs.directed, false, false);
-            if (_imp->proof) {
-                // exact-path graph g (1..number_of_exact_path_graphs) was built into slot
-                // base + g - 1; pair each index with its slot for the derivation.
-                unsigned base = next_pattern_supplemental - _imp->params.number_of_exact_path_graphs;
-                vector<pair<int, unsigned>> exact_path_index_and_slot;
-                for (int g = 1; g <= _imp->params.number_of_exact_path_graphs; ++g)
-                    exact_path_index_and_slot.emplace_back(g, base + g - 1);
-                exact_path_covered = _imp->proofs->prove_exact_path_graphs(_imp->graphs, max_graphs, exact_path_index_and_slot, base,
-                    _imp->params.prove_supplemental_subsumption);
-            }
+            build_exact_path_graphs(_imp->graphs, pattern_size, next_pattern_supplemental, max_graphs, spec.slot_count, _imp->graphs.directed, false, true);
             break;
-
         case ShapeGraphSpec::Kind::Distance2:
             build_exact_path_graphs(_imp->graphs, pattern_size, next_pattern_supplemental, max_graphs, 1, _imp->graphs.directed, true, true);
-            build_exact_path_graphs(_imp->graphs, target_size, next_target_supplemental, max_graphs, 1, _imp->graphs.directed, true, false);
             break;
-
         case ShapeGraphSpec::Kind::Distance3:
             build_distance3_graphs(_imp->graphs, pattern_size, next_pattern_supplemental, max_graphs, true);
-            build_distance3_graphs(_imp->graphs, target_size, next_target_supplemental, max_graphs, false);
-            if (_imp->proof)
-                _imp->proofs->prove_distance3_graphs(_imp->graphs, max_graphs, next_pattern_supplemental - 1, exact_path_covered);
             break;
-
         case ShapeGraphSpec::Kind::K4:
             build_k4_graphs(_imp->graphs, pattern_size, next_pattern_supplemental, max_graphs, true);
-            build_k4_graphs(_imp->graphs, target_size, next_target_supplemental, max_graphs, false);
             break;
-
         case ShapeGraphSpec::Kind::ExtraShape: {
             auto & [shape, injective, count] = *spec.extra_shape;
             build_extra_shape(_imp->graphs, pattern_size, next_pattern_supplemental, max_graphs, _imp->params, *shape, injective, count, true);
+        } break;
+        }
+
+        bool all_empty = _may_drop_useless_supplementals();
+        for (unsigned g = first_slots.back(); all_empty && g < next_pattern_supplemental; ++g)
+            all_empty = _pattern_side_is_empty(g);
+        if (all_empty) {
+            next_target_supplemental += spec.slot_count;
+            continue;
+        }
+
+        switch (spec.kind) {
+        case ShapeGraphSpec::Kind::ExactPath:
+            build_exact_path_graphs(_imp->graphs, target_size, next_target_supplemental, max_graphs, spec.slot_count, _imp->graphs.directed, false, false);
+            break;
+        case ShapeGraphSpec::Kind::Distance2:
+            build_exact_path_graphs(_imp->graphs, target_size, next_target_supplemental, max_graphs, 1, _imp->graphs.directed, true, false);
+            break;
+        case ShapeGraphSpec::Kind::Distance3:
+            build_distance3_graphs(_imp->graphs, target_size, next_target_supplemental, max_graphs, false);
+            break;
+        case ShapeGraphSpec::Kind::K4:
+            build_k4_graphs(_imp->graphs, target_size, next_target_supplemental, max_graphs, false);
+            break;
+        case ShapeGraphSpec::Kind::ExtraShape: {
+            auto & [shape, injective, count] = *spec.extra_shape;
             build_extra_shape(_imp->graphs, target_size, next_target_supplemental, max_graphs, _imp->params, *shape, injective, count, false);
-            if (_imp->proof)
-                _imp->proofs->prove_extra_shape(_imp->graphs, max_graphs, next_pattern_supplemental - 1);
         } break;
         }
     }
@@ -887,6 +984,43 @@ auto HomomorphismModel::build_supplemental_graphs() -> void
     if (next_pattern_supplemental != max_graphs || next_target_supplemental != max_graphs ||
         next_pattern_supplemental != _imp->graphs.supplemental_graph_names.size())
         throw UnsupportedConfiguration{"something has gone wrong with supplemental graph indexing: " + to_string(next_pattern_supplemental) + " " + to_string(next_target_supplemental) + " " + to_string(max_graphs) + " " + to_string(_imp->graphs.supplemental_graph_names.size())};
+
+    // Drop the graphs that can do nothing before anything is derived, so that the proof
+    // never mentions them, and so that a kept graph's derivation does not leave a pair to a
+    // dropped graph's (the exact-path derivation elides lower graphs' constraints, and the
+    // distance-3 one skips the pairs that an exact-path graph covers).
+    if (_may_drop_useless_supplementals())
+        _drop_useless_supplementals();
+
+    // When proving, derive the graphs through the solver-proofs layer, in plan order. A
+    // dropped graph has an empty pattern side, so nothing is derived for it. Its target side
+    // is kept: the exact-path derivations read exact-path graph 1's target rows whichever
+    // graph they derive.
+    if (_imp->proof) {
+        for (unsigned i = 0; i < plan.size(); ++i) {
+            unsigned base = first_slots[i];
+            switch (plan[i].kind) {
+            case ShapeGraphSpec::Kind::ExactPath: {
+                // exact-path graph g (1..the slot count) was built into slot base + g - 1;
+                // pair each index with its slot for the derivation.
+                vector<pair<int, unsigned>> exact_path_index_and_slot;
+                for (int g = 1; g <= int(plan[i].slot_count); ++g)
+                    exact_path_index_and_slot.emplace_back(g, base + g - 1);
+                exact_path_covered = _imp->proofs->prove_exact_path_graphs(_imp->graphs, max_graphs, exact_path_index_and_slot, base,
+                    _imp->params.prove_supplemental_subsumption);
+            } break;
+            case ShapeGraphSpec::Kind::Distance3:
+                _imp->proofs->prove_distance3_graphs(_imp->graphs, max_graphs, base, exact_path_covered);
+                break;
+            case ShapeGraphSpec::Kind::ExtraShape:
+                _imp->proofs->prove_extra_shape(_imp->graphs, max_graphs, base);
+                break;
+            case ShapeGraphSpec::Kind::Distance2:
+            case ShapeGraphSpec::Kind::K4:
+                break;
+            }
+        }
+    }
 
     // pattern and target degrees, for supplemental graphs
     for (unsigned g = 1; g < max_graphs; ++g) {
@@ -916,6 +1050,147 @@ auto HomomorphismModel::build_supplemental_graphs() -> void
         for (unsigned i = 0; i < pattern_size; ++i)
             for (auto j : _imp->graphs.pattern_graph_rows[i * max_graphs + g])
                 _imp->graphs.pattern_adjacencies_bits[i * pattern_size + j] |= (1u << g);
+}
+
+namespace
+{
+    // Whether every bit of a is set in b (the two the same size).
+    auto is_subset(const SVOBitset & a, const SVOBitset & b) -> bool
+    {
+        auto a_words = a.words(), b_words = b.words();
+        for (unsigned w = 0, w_end = a.number_of_words(); w < w_end; ++w)
+            if (a_words[w] & ~b_words[w])
+                return false;
+        return true;
+    }
+}
+
+auto HomomorphismModel::_may_drop_useless_supplementals() const -> bool
+{
+    return max_graphs > 1 && _imp->may_drop_useless_supplementals;
+}
+
+auto HomomorphismModel::_drop_supplemental(unsigned g) -> void
+{
+    _imp->dropped[g] = 1;
+    for (unsigned p = 0; p < pattern_size; ++p)
+        _imp->graphs.pattern_graph_rows[p * max_graphs + g].reset();
+    _imp->dropped_supplemental_graph_names.emplace_back(g, *std::next(_imp->graphs.supplemental_graph_names.begin(), g));
+}
+
+auto HomomorphismModel::_pattern_side_is_empty(unsigned g) const -> bool
+{
+    for (unsigned p = 0; p < pattern_size; ++p)
+        if (_imp->graphs.pattern_graph_rows[p * max_graphs + g].any())
+            return false;
+    return true;
+}
+
+// A supplemental graph g is used in three ways, all through its rows: an adjacency
+// constraint (q in P_g(p), p != q, and p at t, puts q in T_g(t), diagonal included, which
+// matters without injectivity), degrees (each a row's count, diagonal included), and
+// neighbourhood degree sequences (over a row, of those degrees). Each only ever removes a
+// value when a pattern row is large or a target row small, so g gives nothing that another
+// graph h does not when P_g(p) is a subset of P_h(p) for every p and T_h(t) is a subset of
+// T_g(t) for every t: whenever g removes a value, so does h. The original graph is the
+// exception in two ways. Its degrees leave out loops, so its pattern rows are compared
+// without p itself. And its rows have no loops while this runs, but the searcher and the
+// NDS read them with the loops put back, so a target loop at t needs t in T_g(t). Then g is
+// dropped if:
+//   - every pattern row is empty: it constrains nothing;
+//   - every pattern row is empty but for the diagonal, and the original graph's degrees
+//     already remove everything that leaves: such a g gives no adjacency constraint (that
+//     needs p != q), and its degree and NDS checks can only remove p at t when p is in
+//     P_g(p) (a pattern degree of one, and an NDS of one entry, which is one) and either
+//     T_g(t) is empty or every u in it has an empty T_g(u). If every such p has a larger
+//     original degree than every such t, the original graph's degree check, which is made
+//     wherever g's is, removes all of those first;
+//   - with injectivity, every target row is full, diagonal included: its constraints all
+//     hold already, and every target degree is the target's size, which no pattern degree
+//     exceeds unless the pattern is bigger than the target, when there is nothing to find;
+//   - some h dominates it, as above, that is kept, or comes later and is not equal to g
+//     (otherwise of two equal graphs, both would go). A later h may itself be dropped, but
+//     only when the graphs that are kept remove whatever h would, and g removes no more
+//     than h. (If h is dominated in turn, whatever dominates h dominates g.)
+// Dropping g empties its pattern side, so it gives no adjacency constraint, no degree or NDS
+// filtering, and no adjacency for dom/wdeg's failure weights to count. Its target side stays,
+// since the proofs of other graphs can read it. The second case is the one that drops the
+// higher exact-path graphs on most instances, and for those the pattern alone says which, so
+// exact_path_graphs_needed sees to it that they are never allocated at all.
+auto HomomorphismModel::_drop_useless_supplementals() -> void
+{
+    auto & graphs = _imp->graphs;
+    auto p_row = [&](unsigned g, unsigned p) -> const SVOBitset & { return graphs.pattern_graph_rows[p * max_graphs + g]; };
+    auto t_row = [&](unsigned g, unsigned t) -> const SVOBitset & { return graphs.target_graph_rows[t * max_graphs + g]; };
+
+    // every P_g(p) a subset of P_h(p) (for h = 0, whose rows are loop-stripped here, that
+    // leaves out p itself)
+    auto pattern_side_within = [&](unsigned g, unsigned h) {
+        for (unsigned p = 0; p < pattern_size; ++p)
+            if (! is_subset(p_row(g, p), p_row(h, p)))
+                return false;
+        return true;
+    };
+    // every T_h(t) a subset of T_g(t), with h = 0's loops put back
+    auto target_side_within = [&](unsigned h, unsigned g) {
+        for (unsigned t = 0; t < target_size; ++t)
+            if (! is_subset(t_row(h, t), t_row(g, t)) || (0 == h && graphs.target_loops[t] && ! t_row(g, t).test(t)))
+                return false;
+        return true;
+    };
+    auto dominates = [&](unsigned h, unsigned g) { return pattern_side_within(g, h) && target_side_within(h, g); };
+
+    bool injective = _imp->params.injectivity == Injectivity::Injective;
+    vector<bool> kept(max_graphs, true);
+    for (unsigned g = 1; g < max_graphs; ++g) {
+        bool drop = _pattern_side_is_empty(g);
+
+        if (! drop) {
+            bool only_diagonal = true;
+            int smallest_diagonal_degree = std::numeric_limits<int>::max();
+            for (unsigned p = 0; only_diagonal && p < pattern_size; ++p) {
+                if (p_row(g, p).test(p)) {
+                    only_diagonal = 1 == p_row(g, p).count();
+                    smallest_diagonal_degree = std::min(smallest_diagonal_degree, graphs.patterns_degrees.at(0).at(p));
+                }
+                else
+                    only_diagonal = ! p_row(g, p).any();
+            }
+            if (only_diagonal) {
+                drop = true;
+                for (unsigned t = 0; drop && t < target_size; ++t) {
+                    bool removable = true;
+                    for (auto u : t_row(g, t))
+                        if (t_row(g, u).any()) {
+                            removable = false;
+                            break;
+                        }
+                    if (removable && graphs.targets_degrees.at(0).at(t) >= smallest_diagonal_degree)
+                        drop = false;
+                }
+            }
+        }
+
+        if (! drop && injective) {
+            drop = true;
+            for (unsigned t = 0; drop && t < target_size; ++t)
+                drop = t_row(g, t).count() == target_size;
+        }
+
+        for (unsigned h = 0; ! drop && h < max_graphs; ++h) {
+            if (h == g || (h < g && ! kept[h]) || ! dominates(h, g))
+                continue;
+            // a later h that g also dominates is equal to it, and g, the earlier, stays
+            if (h > g && dominates(g, h))
+                continue;
+            drop = true;
+        }
+
+        if (drop) {
+            kept[g] = false;
+            _drop_supplemental(g);
+        }
+    }
 }
 
 auto HomomorphismModel::pattern_adjacency_bits(int p, int q) const -> PatternAdjacencyBitsType
@@ -1042,6 +1317,17 @@ auto HomomorphismModel::add_extra_stats(list<string> & x) const -> void
     }
 
     x.emplace_back(join("supplemental_graph_names =", _imp->graphs.supplemental_graph_names));
+    // in plan order: the exact-path graphs come first, so the unallocated ones follow
+    // whichever of the allocated ones were dropped
+    vector<string> dropped;
+    for (auto & [g, name] : _imp->dropped_supplemental_graph_names)
+        if (g <= _imp->exact_path_graphs)
+            dropped.push_back(name);
+    dropped.insert(dropped.end(), _imp->unallocated_exact_path_graph_names.begin(), _imp->unallocated_exact_path_graph_names.end());
+    for (auto & [g, name] : _imp->dropped_supplemental_graph_names)
+        if (g > _imp->exact_path_graphs)
+            dropped.push_back(name);
+    x.emplace_back(join("supplemental_graphs_dropped =", dropped));
 
     if (_imp->params.record_filter_activations)
         _imp->filter_activations.add_initial_stats(x);
