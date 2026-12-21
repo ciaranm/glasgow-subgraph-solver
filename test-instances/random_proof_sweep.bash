@@ -41,11 +41,13 @@ total_opb=0
 total_pbp=0
 recorded=0
 
-# Two families: loopless (no --loops) and loopy (--loops). Supplemental graphs are on
-# by default in both, so the exact-path / distance-3 / degree / NDS derivations are
-# exercised, and the loopy family additionally drives the loop-cancellation path
-# (issue #56). Each uses the same option spread.
-for loops in "" "--loops 0.3"; do
+# Four families: loopless (no --loops) and loopy (--loops), each undirected and directed.
+# Supplemental graphs are on by default in all of them, so the exact-path / distance-3 /
+# degree / NDS derivations are exercised, and the loopy families additionally drive the
+# loop-cancellation path (issue #56). The directed families drive the in-edge adjacency
+# rows and the direction-aware supplemental derivations (#129, #130). Each uses the same
+# option spread.
+for loops in "" "--loops 0.3" "--directed" "--directed --loops 0.3"; do
     for seed in $(seq 1 8); do
         pat="${workdir}/rps_pattern_${seed}.csv"
         tgt="${workdir}/rps_target_${seed}.csv"
@@ -108,7 +110,8 @@ for loops in "" "--loops 0.3"; do
             fi
 
             # record proof-size metrics (see proof_metrics.bash for the fixed-instance baseline)
-            family="loopless"; [ -n "${loops}" ] && family="loopy"
+            family="loopless"; [[ "${loops}" == *--loops* ]] && family="loopy"
+            [[ "${loops}" == *--directed* ]] && family="directed-${family}"
             opb_lines=$(wc -l < "${proof}.opb")
             pbp_lines=$(wc -l < "${proof}.pbp")
             shape=$(sed -n 's/^shape_graphs = //p' "${proof}.log"); shape="${shape:-NA}"
@@ -161,7 +164,8 @@ for loops in "" "--loops 0.3"; do
             fi
 
             family="staged"; [[ "${opts}" == *--staged* ]] || family="restarts"
-            [ -n "${loops}" ] && family="${family}-loopy"
+            [[ "${loops}" == *--loops* ]] && family="${family}-loopy"
+            [[ "${loops}" == *--directed* ]] && family="directed-${family}"
             opb_lines=$(wc -l < "${proof}.opb")
             pbp_lines=$(wc -l < "${proof}.pbp")
             shape=$(sed -n 's/^shape_graphs = //p' "${proof}.log"); shape="${shape:-NA}"

@@ -313,6 +313,13 @@ auto HomomorphismProofs::incompatible_by_degrees(int g, int p, const std::vector
     for (auto & n : n_t)
         pol += " " + (is_locally_injective() ? locally_injective_label(p, n) : _proof->injectivity_label(n)) + " +";
 
+    // A derived distance-3 row lets q stay at t (its target sets are walks of at most three
+    // steps), which on an undirected pattern is harmless, since t is then in its own row
+    // whenever it has a neighbour. On a directed one t need not be, and then injectivity on t
+    // is what stops p's neighbours following p there.
+    if (_directed && _injective && g != 0 && std::find(n_t.begin(), n_t.end(), t) == n_t.end())
+        pol += " " + _proof->injectivity_label(t) + " +";
+
     pol += " s ;";
     auto sum_line = _proof->emit_proof_line(pol);
 
@@ -321,6 +328,64 @@ auto HomomorphismProofs::incompatible_by_degrees(int g, int p, const std::vector
     _eliminations.emplace(std::pair{p, t}, ia_line);
 
     _proof->emit_proof_directive("del id " + std::to_string(ia_line - 1) + " ;");
+}
+
+auto HomomorphismProofs::incompatible_by_cycles(int g, int p, int t, const std::vector<int> & bs, const std::vector<int> & zs) -> void
+{
+    _proof->emit_proof_directive("% cannot map " + _pattern_names[p] + " to " + _target_names[t] +
+        " due to two-cycles in graph pairs " + std::to_string(g));
+
+    // if p maps to t, each b maps to a neighbour of t (on a directed pattern, b is on both
+    // an arc into p and an arc out of it, so its image is on both into and out of t), and
+    // they are distinct: global injectivity, or the neighbourhood-injectivity of p, whose
+    // out-neighbours the b's all are. One more b than there are z's is enough.
+    std::string pol = "pol";
+    bool first = true;
+    for (unsigned i = 0; i < bs.size() && i <= zs.size(); ++i) {
+        auto b = bs[i];
+        pol += " " + _adjacency.labels.at(std::tuple<long, long, long, long>{0, p, b, t});
+        if (! first)
+            pol += " +";
+        first = false;
+        if (_directed)
+            pol += " " + _adjacency.labels.at(std::tuple<long, long, long, long>{AdjacencyProofLines::in_edge_slot, p, b, t}) +
+                " + " + _proof->at_most_one_value_label(b) + " +";
+    }
+    for (auto & z : zs)
+        pol += " " + (is_locally_injective() ? locally_injective_label(p, z) : _proof->injectivity_label(z)) + " +";
+    pol += " s ;";
+    auto sum_line = _proof->emit_proof_line(pol);
+
+    _proof->emit_proof_line("ia 1 ~x" + _proof->variable_name(p, t) + " >= 1 : " + std::to_string(sum_line) + " ;");
+    auto ia_line = _proof->current_proof_line();
+    _eliminations.emplace(std::pair{p, t}, ia_line);
+
+    _proof->emit_proof_directive("del id " + std::to_string(ia_line - 1) + " ;");
+}
+
+auto HomomorphismProofs::incompatible_by_three_cycle(int g, int p, int t, int a, int b, const std::vector<int> & us) -> void
+{
+    _proof->emit_proof_directive("% cannot map " + _pattern_names[p] + " to " + _target_names[t] +
+        " due to three-cycles in graph pairs " + std::to_string(g));
+
+    // if p is at t and a is at u, then b is after u, by adjacency, and before t, by
+    // in-adjacency, and nothing is both. Neither step needs injectivity.
+    std::string dels;
+    for (auto & u : us) {
+        auto sum_line = _proof->emit_proof_line("pol " + _adjacency.labels.at(std::tuple<long, long, long, long>{0, a, b, u}) + " " +
+            _adjacency.labels.at(std::tuple<long, long, long, long>{AdjacencyProofLines::in_edge_slot, p, b, t}) +
+            " + " + _proof->at_most_one_value_label(b) + " + ;");
+        _proof->emit_proof_line("ia 1 ~x" + _proof->variable_name(p, t) + " 1 ~x" + _proof->variable_name(a, u) + " >= 1 : " +
+            std::to_string(sum_line) + " ;");
+        dels += " " + std::to_string(sum_line) + " " + std::to_string(_proof->current_proof_line());
+    }
+
+    // and a has to go somewhere after t
+    _proof->emit_proof_line("rup 1 ~x" + _proof->variable_name(p, t) + " >= 1 ;");
+    _eliminations.emplace(std::pair{p, t}, _proof->current_proof_line());
+
+    if (! dels.empty())
+        _proof->emit_proof_directive("del id" + dels + " ;");
 }
 
 auto HomomorphismProofs::incompatible_by_nds(int g, int p, int t, const std::vector<int> & p_subsequence,
@@ -374,6 +439,12 @@ auto HomomorphismProofs::incompatible_by_nds(int g, int p, int t, const std::vec
         pol += " " + std::to_string(_eliminations[std::pair{n, t_subsequence.back()}]) + " +";
     }
 
+    // the column for t itself, as in the degree pigeonhole
+    if (_directed && _injective && g != 0 &&
+        std::find(t_subsequence.begin(), t_subsequence.end(), t) == t_subsequence.end() &&
+        std::find(t_remaining.begin(), t_remaining.end(), t) == t_remaining.end())
+        pol += " " + _proof->injectivity_label(t) + " +";
+
     pol += " s ;";
     auto sum_line = _proof->emit_proof_line(pol);
 
@@ -383,42 +454,65 @@ auto HomomorphismProofs::incompatible_by_nds(int g, int p, int t, const std::vec
     _proof->emit_proof_directive("del id " + std::to_string(ia_line - 1) + " ;");
 }
 
-auto HomomorphismProofs::emit_adjacency_constraint(int p, int q, int t, const std::vector<int> & permitted) -> void
+auto HomomorphismProofs::emit_adjacency_constraint(int p, int q, int t, const std::vector<int> & permitted, bool in_edge) -> void
 {
-    std::string adj_label = "@adj" + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
+    std::string adj_label = std::string{in_edge ? "@inadj" : "@adj"} + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
     std::string line = adj_label + " 1 ~x" + _proof->variable_name(p, t);
     for (auto & u : permitted)
         line += " 1 x" + _proof->variable_name(q, u);
     line += " >= 1 ;";
     _proof->emit_model_constraint(line);
-    _model_adjacency_labels.emplace_back(p, t, q, adj_label);
+    long slot = in_edge ? AdjacencyProofLines::in_edge_slot : 0;
+    _model_adjacency_labels.push_back(ModelAdjacencyRow{p, t, q, slot, adj_label});
 
     auto & adjacency = _adjacency;
-    adjacency.labels.emplace(std::tuple<long, long, long, long>{0, p, q, t}, adj_label);
-    adjacency.permitted.emplace(std::tuple<long, long, long, long>{0, p, q, t},
+    adjacency.labels.emplace(std::tuple<long, long, long, long>{slot, p, q, t}, adj_label);
+    adjacency.permitted.emplace(std::tuple<long, long, long, long>{slot, p, q, t},
         std::vector<long>(permitted.begin(), permitted.end()));
 }
 
 auto HomomorphismProofs::emit_exact_path_graph(int g, int p, int q, const std::vector<int> & between_p_and_q,
     int t, const std::vector<int> & n_t, const std::vector<std::pair<int, std::vector<int>>> & two_away_from_t,
-    const std::vector<int> & d_n_t) -> void
+    const std::vector<int> & d_n_t, bool transposed) -> void
 {
     auto & adjacency = _adjacency;
+
+    // On an undirected pattern, between_p_and_q are common neighbours of p and q, and both
+    // hops below follow edges, as does the cross step that cancels a vertex u with too few
+    // walks to it (q at u forces each b next to u). On a directed one they are the middle
+    // vertices of walks q -> b -> p, and n_t and two_away_from_t are about walks into t, so
+    // both hops go backwards along an arc, through the in-edge rows, and the cross step
+    // follows q -> b forwards. A transposed row is the other way round: the walks are
+    // p -> b -> q, the hops go forwards, and the cross step backwards along b -> q. Either
+    // way, on a directed pattern the b's are all out-neighbours of the walks' first vertex.
+    const long in_edge = AdjacencyProofLines::in_edge_slot;
+    const long hop = (_directed && ! transposed) ? in_edge : 0;
+    const long cross = (_directed && transposed) ? in_edge : 0;
+    const int walks_start = _directed ? (transposed ? p : q) : p;
+
+    // Whether "q does not map to t" follows from p mapping to t. Under full injectivity it
+    // always does. Under local injectivity it needs a vertex with both p and q among its
+    // out-neighbours: on an undirected pattern any b does, but on a directed one the walks
+    // give none. Then t stays in the constraint when it is a neighbour of itself in this
+    // graph (enough walks t -> b -> t), and is otherwise cancelled like any other vertex two
+    // away from t with too few walks in between.
+    const bool cancel_t = ! (is_locally_injective() && _directed);
+    const long record_slot = transposed ? AdjacencyProofLines::transposed(g) : g;
 
     // tidy up to get what we wanted. do this first so we can check for duplicates
     std::string tidied_up = "1 ~x" + _proof->variable_name(p, t);
     for (auto & u : d_n_t)
-        if (u != t)
+        if (u != t || ! cancel_t)
             tidied_up += " 1 x" + _proof->variable_name(q, u);
     tidied_up += " >= 1 :";
 
     if (auto cached = _proof->cached_proof_line(tidied_up)) {
-        adjacency.labels.emplace(std::tuple<long, long, long, long>{g, p, q, t}, *cached);
+        adjacency.labels.emplace(std::tuple<long, long, long, long>{record_slot, p, q, t}, *cached);
         return;
     }
 
     _proof->emit_proof_directive("% adjacency " + _pattern_names[p] + " maps to " + _target_names[t] +
-        " in G^[" + std::to_string(g) + "x2] so " + _pattern_names[q] + " maps to one of...");
+        " in " + (transposed ? "transposed " : "") + "G^[" + std::to_string(g) + "x2] so " + _pattern_names[q] + " maps to one of...");
 
     // Scratch one level above the search: wiplvl wipes every level >= its argument (that is
     // how forget_level discards a search subtree), so a hardcoded level 1 would wipe the whole
@@ -432,7 +526,7 @@ auto HomomorphismProofs::emit_exact_path_graph(int g, int p, int q, const std::v
     std::string pol = "pol";
     bool first = true;
     for (auto & b : between_p_and_q) {
-        pol += " " + adjacency.labels.at(std::tuple<long, long, long, long>{0, p, b, t});
+        pol += " " + adjacency.labels.at(std::tuple<long, long, long, long>{hop, p, b, t});
         if (! first)
             pol += " s +";
         first = false;
@@ -440,8 +534,8 @@ auto HomomorphismProofs::emit_exact_path_graph(int g, int p, int q, const std::v
     for (auto & b : between_p_and_q)
         for (auto & w : n_t)
             // due to loops or labels, it might not be possible to map to w
-            if (adjacency.labels.contains(std::tuple<long, long, long, long>{0, b, q, w}))
-                pol += " " + adjacency.labels.at(std::tuple<long, long, long, long>{0, b, q, w}) + " +";
+            if (adjacency.labels.contains(std::tuple<long, long, long, long>{hop, b, q, w}))
+                pol += " " + adjacency.labels.at(std::tuple<long, long, long, long>{hop, b, q, w}) + " +";
     pol += " s ;";
     _proof->emit_proof_line(pol);
 
@@ -457,18 +551,17 @@ auto HomomorphismProofs::emit_exact_path_graph(int g, int p, int q, const std::v
     }
 
     // if p maps to t then q does not map to t. Under full injectivity that is the global
-    // injectivity on t; under local injectivity p and q share a common neighbour b (that is
-    // what between_p_and_q holds), so the neighbourhood-injectivity of b forbids them both
-    // mapping to t. Either way the constraint cancels the "q maps to t" term.
-    {
+    // injectivity on t; under local injectivity on an undirected pattern p and q share a
+    // common neighbour b (that is what between_p_and_q holds), so the neighbourhood-
+    // injectivity of b forbids them both mapping to t. Either way the constraint cancels the
+    // "q maps to t" term. (See cancel_t for the directed locally injective case.)
+    if (cancel_t) {
         const std::string & inj = is_locally_injective()
             ? locally_injective_label(between_p_and_q.front(), t)
             : _proof->injectivity_label(t);
         _proof->emit_proof_line("pol " + std::to_string(_proof->current_proof_line()) + " " + inj + " + s ;");
-    }
 
-    // and cancel out stray extras from injectivity
-    {
+        // and cancel out stray extras from injectivity
         std::string line = "ia 1 ~x" + _proof->variable_name(p, t);
         for (auto & u : two_away_from_t)
             if (u.first != t)
@@ -482,24 +575,25 @@ auto HomomorphismProofs::emit_exact_path_graph(int g, int p, int q, const std::v
 
     // cancel out anything that is two away from t, but by insufficiently many paths
     for (auto & u : two_away_from_t) {
-        if ((u.first == t) || (std::find(d_n_t.begin(), d_n_t.end(), u.first) != d_n_t.end()))
+        if ((u.first == t && cancel_t) || (std::find(d_n_t.begin(), d_n_t.end(), u.first) != d_n_t.end()))
             continue;
 
         std::string pol2 = "pol";
         bool first2 = true;
         for (auto & b : between_p_and_q) {
-            pol2 += " " + adjacency.labels.at(std::tuple<long, long, long, long>{0, p, b, t});
+            pol2 += " " + adjacency.labels.at(std::tuple<long, long, long, long>{hop, p, b, t});
             if (! first2)
                 pol2 += " +";
             first2 = false;
-            pol2 += " " + adjacency.labels.at(std::tuple<long, long, long, long>{0, q, b, u.first}) + " +";
+            pol2 += " " + adjacency.labels.at(std::tuple<long, long, long, long>{cross, q, b, u.first}) + " +";
             pol2 += " " + _proof->at_most_one_value_label(b) + " +";
         }
         // the between-vertices must map to distinct common neighbours of t and u (the z's):
         // global injectivity on each z, or under local injectivity the neighbourhood-
         // injectivity of p (the between-vertices are all neighbours of p) -- the same pigeonhole.
+        // On a directed pattern they are all out-neighbours of the walks' first vertex instead.
         for (auto & z : u.second)
-            pol2 += " " + (is_locally_injective() ? locally_injective_label(p, z) : _proof->injectivity_label(z)) + " +";
+            pol2 += " " + (is_locally_injective() ? locally_injective_label(walks_start, z) : _proof->injectivity_label(z)) + " +";
         pol2 += " s ;";
         _proof->emit_proof_line(pol2);
 
@@ -524,9 +618,9 @@ auto HomomorphismProofs::emit_exact_path_graph(int g, int p, int q, const std::v
     }
 
     _proof->emit_proof_directive("setlvl 0;");
-    std::string adj_label = "@g" + std::to_string(g) + "adj" + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
+    std::string adj_label = "@g" + std::to_string(g) + (transposed ? "tadj" : "adj") + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
     _proof->emit_proof_line(adj_label + " ia " + tidied_up + " " + std::to_string(_proof->current_proof_line()) + " ;");
-    adjacency.labels.emplace(std::tuple<long, long, long, long>{g, p, q, t}, adj_label);
+    adjacency.labels.emplace(std::tuple<long, long, long, long>{record_slot, p, q, t}, adj_label);
     _proof->cache_proof_line(tidied_up, adj_label);
     _proof->wipe_level(scratch);
 }
@@ -555,7 +649,15 @@ auto HomomorphismProofs::prove_exact_path_graphs(const ProcessedGraphsData & gra
         auto & d = target_data[pair{slot, t}];
         if (! d) {
             auto n = make_shared<TargetData>();
-            const auto & n_t_row = graphs.target_graph_rows[t * max_graphs + 0];
+            // On a directed pattern, an exact-path graph's row of t holds the vertices with
+            // enough walks into t, so its derivation wants t's in-neighbours, and for each w
+            // two away, the vertices on a walk w -> . -> t. The g=0 rows are loop-stripped
+            // while the supplementals are built; the reverse rows are not, so drop t itself.
+            auto n_t_row = graphs.target_graph_rows[t * max_graphs + 0];
+            if (_directed) {
+                n_t_row = graphs.reverse_target_graph_rows[t];
+                n_t_row.reset(t);
+            }
             const auto & nd_t = graphs.target_graph_rows[t * max_graphs + slot];
             n->n_t.assign(n_t_row.begin(), n_t_row.end());
             n->d_n_t.assign(nd_t.begin(), nd_t.end());
@@ -563,6 +665,41 @@ auto HomomorphismProofs::prove_exact_path_graphs(const ProcessedGraphsData & gra
                 auto n_t_w = graphs.target_graph_rows[w * max_graphs + 0];
                 n_t_w &= n_t_row;
                 n->two_away_from_t.emplace_back(int(w), vector<int>(n_t_w.begin(), n_t_w.end()));
+            }
+            d = move(n);
+        }
+        return d;
+    };
+
+    // The same for the transposed rows of a directed pattern, about walks out of t: t's
+    // out-neighbours, the u with t in this graph's row of u, and for each u with t in the
+    // first exact-path graph's row of u, the vertices on a walk t -> . -> u. Columns are
+    // built once per slot.
+    map<unsigned, vector<SVOBitset>> columns;
+    auto column = [&](unsigned slot, unsigned t) -> const SVOBitset & {
+        auto & c = columns[slot];
+        if (c.empty()) {
+            c.resize(target_size, SVOBitset{target_size, 0});
+            for (unsigned u = 0; u < target_size; ++u)
+                for (auto v : graphs.target_graph_rows[u * max_graphs + slot])
+                    c[v].set(u);
+        }
+        return c[t];
+    };
+    map<pair<unsigned, unsigned>, shared_ptr<const TargetData>> transposed_target_data;
+    auto transposed_target_data_for = [&](unsigned slot, unsigned t) -> shared_ptr<const TargetData> {
+        auto & d = transposed_target_data[pair{slot, t}];
+        if (! d) {
+            auto n = make_shared<TargetData>();
+            const auto & n_t_row = graphs.target_graph_rows[t * max_graphs + 0];
+            n->n_t.assign(n_t_row.begin(), n_t_row.end());
+            const auto & nd_t = column(slot, t);
+            n->d_n_t.assign(nd_t.begin(), nd_t.end());
+            for (auto u : column(exact_path_1_slot, t)) {
+                auto n_t_u = graphs.reverse_target_graph_rows[u];
+                n_t_u.reset(u);
+                n_t_u &= n_t_row;
+                n->two_away_from_t.emplace_back(int(u), vector<int>(n_t_u.begin(), n_t_u.end()));
             }
             d = move(n);
         }
@@ -586,8 +723,11 @@ auto HomomorphismProofs::prove_exact_path_graphs(const ProcessedGraphsData & gra
             // lower index's constraint for this head, so emit only it and record (p,q) as
             // covered (distance3, which is wider still, then skips it). Otherwise emit them
             // all (the index list is ascending, so the last entry is the highest index).
+            // On a directed pattern this graph's row of p holds the q with walks into p, while
+            // the distance-3 graph's holds the q that p reaches, so neither subsumes the other.
             if (elide_subsumed) {
-                covered.emplace(p, q);
+                if (! _directed)
+                    covered.emplace(p, q);
                 emit_for = {emit_for.back()};
                 // remember which slot's constraint we kept, so a degree/NDS check on a lower
                 // (elided) exact-path graph or on distance3 can weaken from it on demand.
@@ -595,8 +735,11 @@ auto HomomorphismProofs::prove_exact_path_graphs(const ProcessedGraphsData & gra
             }
 
             for (auto & [g, slot] : emit_for) {
-                auto n_p_q = graphs.pattern_graph_rows[p * max_graphs + 0];
+                // common neighbours, or on a directed pattern the b with q -> b -> p (the
+                // in-neighbour rows keep self-loops, and p is not a middle vertex)
+                auto n_p_q = _directed ? graphs.pattern_in_neighbour_rows[p] : graphs.pattern_graph_rows[p * max_graphs + 0];
                 n_p_q &= graphs.pattern_graph_rows[q * max_graphs + 0];
+                n_p_q.reset(p);
                 vector<int> between_p_and_q;
                 for (auto v : n_p_q) {
                     between_p_and_q.push_back(int(v));
@@ -612,6 +755,19 @@ auto HomomorphismProofs::prove_exact_path_graphs(const ProcessedGraphsData & gra
                         [this, slot_i, p_i, q_i, t_i, shared_between, data]() {
                             emit_exact_path_graph(slot_i, p_i, q_i, *shared_between, t_i, data->n_t, data->two_away_from_t, data->d_n_t);
                         });
+
+                    // On a directed pattern the searcher, with p at some w, takes away the
+                    // values t of q with w not in this graph's row of t, and for that to unit
+                    // propagate, the row has to be there the other way round too: if q maps
+                    // to t, then p maps to some u with t in this graph's row of u. That is
+                    // the transposed row, about q at t, over the same walks q -> b -> p.
+                    if (_directed) {
+                        auto tdata = transposed_target_data_for(slot, t);
+                        register_supplemental(std::tuple<long, long, long, long>{AdjacencyProofLines::transposed(slot_i), q_i, p_i, t_i}, q_i, t_i,
+                            [this, slot_i, p_i, q_i, t_i, shared_between, tdata]() {
+                                emit_exact_path_graph(slot_i, q_i, p_i, *shared_between, t_i, tdata->n_t, tdata->two_away_from_t, tdata->d_n_t, true);
+                            });
+                    }
                 }
             }
         }
@@ -621,30 +777,36 @@ auto HomomorphismProofs::prove_exact_path_graphs(const ProcessedGraphsData & gra
 }
 
 auto HomomorphismProofs::emit_distance3_graph_distance_1(int g, int p, int q, int t,
-    const std::vector<int> & d3_from_t) -> void
+    const std::vector<int> & d3_from_t, bool transposed) -> void
 {
     auto & adjacency = _adjacency;
+    const long hop = transposed ? AdjacencyProofLines::in_edge_slot : 0;
+    const long record_slot = transposed ? AdjacencyProofLines::transposed(g) : g;
+    const std::string kind = transposed ? "@d3tadj" : "@d3adj";
     _proof->emit_proof_directive("% adjacency " + _pattern_names[p] + " maps to " + _target_names[t] +
         " in G^3 so by adjacency, " + _pattern_names[q] + " maps to one of...");
 
     // single-line derivation: emit the @label at the top level so it persists across search
     // backtracking (the caller restores the active level for the batch).
     _proof->emit_proof_directive("setlvl 0;");
-    std::string adj_label = "@d3adj" + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
+    std::string adj_label = kind + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
     std::string line = adj_label + " ia 1 ~x" + _proof->variable_name(p, t);
     for (auto & u : d3_from_t)
         line += " 1 x" + _proof->variable_name(q, u);
-    line += " >= 1 : " + adjacency.labels.at(std::tuple<long, long, long, long>{0, p, q, t}) + " ;";
+    line += " >= 1 : " + adjacency.labels.at(std::tuple<long, long, long, long>{hop, p, q, t}) + " ;";
     _proof->emit_proof_line(line);
 
-    adjacency.labels.emplace(std::tuple<long, long, long, long>{g, p, q, t}, adj_label);
+    adjacency.labels.emplace(std::tuple<long, long, long, long>{record_slot, p, q, t}, adj_label);
 }
 
 auto HomomorphismProofs::emit_distance3_graph_distance_2(int g, int p, int q, int path1, int t,
     const std::vector<int> & d1_from_t, const std::vector<int> & d2_from_t,
-    const std::vector<int> & d3_from_t) -> void
+    const std::vector<int> & d3_from_t, bool transposed) -> void
 {
     auto & adjacency = _adjacency;
+    const long hop = transposed ? AdjacencyProofLines::in_edge_slot : 0;
+    const long record_slot = transposed ? AdjacencyProofLines::transposed(g) : g;
+    const std::string kind = transposed ? "@d3tadj" : "@d3adj";
     _proof->emit_proof_directive("% adjacency " + _pattern_names[p] + " maps to " + _target_names[t] +
         " in G^3 so using vertex " + _pattern_names[path1] + ", " + _pattern_names[q] + " maps to one of...");
 
@@ -654,9 +816,9 @@ auto HomomorphismProofs::emit_distance3_graph_distance_2(int g, int p, int q, in
 
     // if p maps to t then the first thing on the path from p to q has to go to one of, so the
     // second thing on the path from p to q has to go to one of...
-    std::string pol = "pol " + adjacency.labels.at(std::tuple<long, long, long, long>{0, p, path1, t});
+    std::string pol = "pol " + adjacency.labels.at(std::tuple<long, long, long, long>{hop, p, path1, t});
     for (auto & u : d1_from_t)
-        pol += " " + adjacency.labels.at(std::tuple<long, long, long, long>{0, path1, q, u}) + " +";
+        pol += " " + adjacency.labels.at(std::tuple<long, long, long, long>{hop, path1, q, u}) + " +";
     pol += " ;";
     _proof->emit_proof_line(pol);
 
@@ -669,14 +831,14 @@ auto HomomorphismProofs::emit_distance3_graph_distance_2(int g, int p, int q, in
 
     _proof->emit_proof_directive("setlvl 0;");
 
-    std::string adj_label = "@d3adj" + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
+    std::string adj_label = kind + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
     std::string line = adj_label + " ia 1 ~x" + _proof->variable_name(p, t);
     for (auto & u : d3_from_t)
         line += " 1 x" + _proof->variable_name(q, u);
     line += " >= 1 : " + std::to_string(_proof->current_proof_line()) + " ;";
     _proof->emit_proof_line(line);
 
-    adjacency.labels.emplace(std::tuple<long, long, long, long>{g, p, q, t}, adj_label);
+    adjacency.labels.emplace(std::tuple<long, long, long, long>{record_slot, p, q, t}, adj_label);
     // self-clean the scratch (lazy ordering means we can't rely on a later supplemental's
     // wiplvl); the @label is at level 0, and the caller restores the search's active level.
     _proof->wipe_level(scratch);
@@ -684,9 +846,12 @@ auto HomomorphismProofs::emit_distance3_graph_distance_2(int g, int p, int q, in
 
 auto HomomorphismProofs::emit_distance3_graph(int g, int p, int q, int path1, int path2, int t,
     const std::vector<int> & d1_from_t, const std::vector<int> & d2_from_t,
-    const std::vector<int> & d3_from_t) -> void
+    const std::vector<int> & d3_from_t, bool transposed) -> void
 {
     auto & adjacency = _adjacency;
+    const long hop = transposed ? AdjacencyProofLines::in_edge_slot : 0;
+    const long record_slot = transposed ? AdjacencyProofLines::transposed(g) : g;
+    const std::string kind = transposed ? "@d3tadj" : "@d3adj";
     _proof->emit_proof_directive("% adjacency " + _pattern_names[p] + " maps to " + _target_names[t] +
         " in G^3 so using path " + _pattern_names[path1] + " -- " + _pattern_names[path2] + ", " +
         _pattern_names[q] + " maps to one of...");
@@ -697,9 +862,9 @@ auto HomomorphismProofs::emit_distance3_graph(int g, int p, int q, int path1, in
 
     // if p maps to t then the first thing on the path from p to q has to go to one of, so the
     // second thing on the path from p to q has to go to one of...
-    std::string pol = "pol " + adjacency.labels.at(std::tuple<long, long, long, long>{0, p, path1, t});
+    std::string pol = "pol " + adjacency.labels.at(std::tuple<long, long, long, long>{hop, p, path1, t});
     for (auto & u : d1_from_t)
-        pol += " " + adjacency.labels.at(std::tuple<long, long, long, long>{0, path1, path2, u}) + " +";
+        pol += " " + adjacency.labels.at(std::tuple<long, long, long, long>{hop, path1, path2, u}) + " +";
     pol += " ;";
     _proof->emit_proof_line(pol);
 
@@ -712,20 +877,20 @@ auto HomomorphismProofs::emit_distance3_graph(int g, int p, int q, int path1, in
 
     std::string pol2 = "pol " + std::to_string(_proof->current_proof_line());
     for (auto & u : d2_from_t)
-        pol2 += " " + adjacency.labels.at(std::tuple<long, long, long, long>{0, path2, q, u}) + " s +";
+        pol2 += " " + adjacency.labels.at(std::tuple<long, long, long, long>{hop, path2, q, u}) + " s +";
     pol2 += " ;";
     _proof->emit_proof_line(pol2);
 
     _proof->emit_proof_directive("setlvl 0;");
 
-    std::string adj_label = "@d3adj" + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
+    std::string adj_label = kind + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
     std::string line = adj_label + " ia 1 ~x" + _proof->variable_name(p, t);
     for (auto & u : d3_from_t)
         line += " 1 x" + _proof->variable_name(q, u);
     line += " >= 1 : " + std::to_string(_proof->current_proof_line()) + " ;";
     _proof->emit_proof_line(line);
 
-    adjacency.labels.emplace(std::tuple<long, long, long, long>{g, p, q, t}, adj_label);
+    adjacency.labels.emplace(std::tuple<long, long, long, long>{record_slot, p, q, t}, adj_label);
     // self-clean the scratch (lazy ordering means we can't rely on a later supplemental's
     // wiplvl); the @label is at level 0, and the caller restores the search's active level.
     _proof->wipe_level(scratch);
@@ -769,6 +934,34 @@ auto HomomorphismProofs::prove_distance3_graphs(const ProcessedGraphsData & grap
         return target_data[t];
     };
 
+    // and for the transposed rows of a directed pattern, the vertices from which t is within
+    // distance 1, 2 and 3, along the reverse rows
+    vector<shared_ptr<const TargetData>> transposed_target_data(target_size);
+    auto transposed_target_data_for = [&](unsigned t) -> shared_ptr<const TargetData> {
+        if (! transposed_target_data[t]) {
+            auto n = make_shared<TargetData>();
+            set<int> d2_set, d3_set;
+            auto n_t = graphs.reverse_target_graph_rows[t];
+            n_t.set(t);
+            for (auto v : n_t) {
+                n->d1_from_t.push_back(int(v));
+                auto n_v = graphs.reverse_target_graph_rows[v];
+                n_v.set(v);
+                for (auto w : n_v) {
+                    d2_set.insert(int(w));
+                    auto n_w = graphs.reverse_target_graph_rows[w];
+                    n_w.set(w);
+                    for (auto x : n_w)
+                        d3_set.insert(int(x));
+                }
+            }
+            n->d2_from_t.assign(d2_set.begin(), d2_set.end());
+            n->d3_from_t.assign(d3_set.begin(), d3_set.end());
+            transposed_target_data[t] = move(n);
+        }
+        return transposed_target_data[t];
+    };
+
     for (unsigned p = 0; p < pattern_size; ++p) {
         for (unsigned q = 0; q < pattern_size; ++q) {
             // only do this if they're actually adjacent
@@ -782,8 +975,10 @@ auto HomomorphismProofs::prove_distance3_graphs(const ProcessedGraphsData & grap
                 continue;
 
             // this (p,q) is not exact-path-covered, so the distance-3 graph holds its kept
-            // (strongest) constraint -- record the slot for on-demand weakening if needed.
-            _kept_supplemental_slot[pair{int(p), int(q)}] = slot;
+            // (strongest) constraint -- record the slot for on-demand weakening if needed. On
+            // a directed pattern an exact-path graph may have kept one for (p,q) too, about the
+            // other direction, and the exact-path graphs weaken from that one, so leave it.
+            _kept_supplemental_slot.emplace(pair{int(p), int(q)}, slot);
 
             bool actually_adjacent = false;
             optional<int> path_from_p_to_q_1 = nullopt, path_from_p_to_q_2 = nullopt;
@@ -794,7 +989,9 @@ auto HomomorphismProofs::prove_distance3_graphs(const ProcessedGraphsData & grap
             if (n_p.test(q))
                 actually_adjacent = true;
             else {
-                auto n_q = graphs.pattern_graph_rows[q * max_graphs + 0];
+                // the distance-3 graph follows arcs forwards, so on a directed pattern the
+                // middle of a two-step path p -> v -> q is an in-neighbour of q (#74)
+                auto n_q = _directed ? graphs.pattern_in_neighbour_rows[q] : graphs.pattern_graph_rows[q * max_graphs + 0];
 
                 auto n_p_q = n_p;
                 n_p_q &= n_q;
@@ -844,6 +1041,21 @@ auto HomomorphismProofs::prove_distance3_graphs(const ProcessedGraphsData & grap
                         else
                             emit_distance3_graph_distance_2(slot_i, p_i, q_i, path1, t_i, data->d1_from_t, data->d2_from_t, data->d3_from_t);
                     });
+
+                // the transposed row, about q at t, along the same path backwards (see
+                // prove_exact_path_graphs for why a directed pattern needs it)
+                if (_directed) {
+                    auto tdata = transposed_target_data_for(t);
+                    register_supplemental(std::tuple<long, long, long, long>{AdjacencyProofLines::transposed(slot_i), q_i, p_i, t_i}, q_i, t_i,
+                        [this, slot_i, p_i, q_i, t_i, adj, path1, path2, tdata]() {
+                            if (adj)
+                                emit_distance3_graph_distance_1(slot_i, q_i, p_i, t_i, tdata->d3_from_t, true);
+                            else if (path2)
+                                emit_distance3_graph(slot_i, q_i, p_i, *path2, path1, t_i, tdata->d1_from_t, tdata->d2_from_t, tdata->d3_from_t, true);
+                            else
+                                emit_distance3_graph_distance_2(slot_i, q_i, p_i, path1, t_i, tdata->d1_from_t, tdata->d2_from_t, tdata->d3_from_t, true);
+                        });
+                }
             }
         }
     }
@@ -926,6 +1138,19 @@ auto HomomorphismProofs::emit_model(const InputGraph & pattern, const InputGraph
         n.erase(std::unique(n.begin(), n.end()), n.end());
     }
 
+    // On a directed pattern, the in-neighbours too, for the in-edge rows below. (for_each_edge
+    // gives each edge of an undirected target both ways, so this is right for one too.)
+    _directed = pattern.directed();
+    vector<vector<int>> target_in_neighbours;
+    if (_directed) {
+        target_in_neighbours.resize(target.size());
+        target.for_each_edge([&](int t, int u, std::string_view) { target_in_neighbours[u].push_back(t); });
+        for (auto & n : target_in_neighbours) {
+            std::sort(n.begin(), n.end());
+            n.erase(std::unique(n.begin(), n.end()), n.end());
+        }
+    }
+
     // generate edge constraints, and also handle loops here
     for (int p = 0; p < pattern.size(); ++p) {
         for (int t = 0; t < target.size(); ++t) {
@@ -976,6 +1201,31 @@ auto HomomorphismProofs::emit_model(const InputGraph & pattern, const InputGraph
                         if (! target.adjacent(t, u))
                             permitted.push_back(u);
                     emit_adjacency_constraint(p, p, t, permitted);
+                }
+            }
+
+            // On a directed pattern, the rows above only look along arcs leaving p, but the
+            // searcher also narrows p's in-neighbours to in-neighbours of t (and, induced, its
+            // non-in-neighbours to non-in-neighbours of t), and the exact-path graphs count
+            // directed walks into p. So the model also says this for each arc q -> p: if p maps
+            // to t, then q maps to an in-neighbour of t (and the same for non-arcs, induced).
+            // These follow from the out-edge rows of q, so they change no solution; on an
+            // undirected pattern they are the out-edge rows of the reverse arcs, already there.
+            // A self-loop (q == p) says the same thing either way round, so it is not repeated.
+            if (_directed) {
+                for (int q = 0; q < pattern.size(); ++q)
+                    if (q != p && pattern.adjacent(q, p))
+                        emit_adjacency_constraint(p, q, t, target_in_neighbours[t], true);
+
+                if (params.induced) {
+                    for (int q = 0; q < pattern.size(); ++q)
+                        if (q != p && ! pattern.adjacent(q, p)) {
+                            vector<int> permitted;
+                            for (int u = 0; u < target.size(); ++u)
+                                if (! target.adjacent(u, t))
+                                    permitted.push_back(u);
+                            emit_adjacency_constraint(p, q, t, permitted, true);
+                        }
                 }
             }
         }
@@ -1102,6 +1352,30 @@ auto HomomorphismProofs::prove_no_clique(const ProcessedGraphsData & graphs, uns
                 ++count;
             }
 
+        // The hom-clique proof's objective and non-edge lines are RUP steps over this graph's
+        // adjacency rows, with antecedents p at tt and each clique vertex at each neighbour
+        // of tt. On a supplemental graph those rows are emitted lazily, so emit any still
+        // pending first (on a directed pattern this includes the transposed rows, which the
+        // objective needs, since the clique is among vertices with p in their rows).
+        if (g != 0) {
+            bool emitted_any = false;
+            auto materialise_antecedent = [&](int a, int b) {
+                auto it = _pending_by_antecedent.find(pair<int, int>{a, b});
+                if (it == _pending_by_antecedent.end())
+                    return;
+                auto keys = move(it->second);
+                _pending_by_antecedent.erase(it);
+                for (auto & key : keys)
+                    emitted_any = materialise_one(key) || emitted_any;
+            };
+            materialise_antecedent(p, tt);
+            for (auto & q : p_clique)
+                for (auto & [_, f] : t_clique_neighbourhood)
+                    materialise_antecedent(q.first, f.first);
+            if (emitted_any && _proof->active_level() != 0)
+                _proof->emit_proof_directive("setlvl " + std::to_string(_proof->active_level()) + ";");
+        }
+
         _proof->prepare_hom_clique_proof(pattern_vertex(p), target_vertex(tt), decide_size);
 
         InputGraph gv(count, false, false);
@@ -1109,9 +1383,11 @@ auto HomomorphismProofs::prove_no_clique(const ProcessedGraphsData & graphs, uns
             if (include[f] != -1)
                 for (unsigned t = 0; t < target_size; ++t) {
                     if (f != t && include[t] != -1) {
+                        // an arc either way makes an edge of the clique graph, so on a
+                        // directed target a non-edge needs both rows checked
                         if (graphs.target_graph_rows[f * max_graphs + g].test(t))
                             gv.add_edge(include[f], include[t]);
-                        else if (f < t)
+                        else if (f < t && ! graphs.target_graph_rows[t * max_graphs + g].test(f))
                             _proof->add_hom_clique_non_edge(
                                 pattern_vertex(p), target_vertex(tt),
                                 p_clique, target_vertex(f), target_vertex(t));
@@ -1394,12 +1670,12 @@ auto HomomorphismProofs::clique_shortcut_non_edge(const InputGraph & pattern, co
     return std::to_string(_proof->emit_proof_line("rup 1 ~x" + _clique_used_names[a] + " 1 ~x" + _clique_used_names[b] + " >= 1 : " + hints + " ;"));
 }
 
-auto HomomorphismProofs::model_adjacency_permitted(int p, int q, int t) const -> const std::vector<long> &
+auto HomomorphismProofs::model_adjacency_permitted(const ModelAdjacencyRow & row) const -> const std::vector<long> &
 {
-    return _adjacency.permitted.at(std::tuple<long, long, long, long>{0, p, q, t});
+    return _adjacency.permitted.at(std::tuple<long, long, long, long>{row.slot, row.p, row.q, row.t});
 }
 
-auto HomomorphismProofs::model_adjacency_labels() const -> const std::vector<std::tuple<int, int, int, std::string>> &
+auto HomomorphismProofs::model_adjacency_labels() const -> const std::vector<ModelAdjacencyRow> &
 {
     return _model_adjacency_labels;
 }

@@ -1490,10 +1490,10 @@ auto SplitProof::finish(int root) -> void
     // often the reasons for what VeriPB has propagated at the root, so if it had to propagate
     // for each, it would first have to start again from nothing for most of them.
     proof.emit_proof_directive("% the root implies adjacency");
-    for (auto & [p, t, _, label] : _imp->hom_proofs->model_adjacency_labels())
-        if (! used[p].contains(t)) {
-            proof.begin_deletion_subproof("del id " + label + " : : subproof");
-            proof.emit_proof_line("rup >= 1 : -1 " + to_string(unused_line[p]) + " ;");
+    for (auto & row : _imp->hom_proofs->model_adjacency_labels())
+        if (! used[row.p].contains(row.t)) {
+            proof.begin_deletion_subproof("del id " + row.label + " : : subproof");
+            proof.emit_proof_line("rup >= 1 : -1 " + to_string(unused_line[row.p]) + " ;");
             proof.emit_proof_directive("qed : -1 ;");
         }
 
@@ -1504,10 +1504,10 @@ auto SplitProof::finish(int root) -> void
     // pattern vertex at a time, so the rows go by their first vertex, and the injectivity
     // pairs' hints are found here too, for later.
     RowRefuter refuter(proof, _imp->statement, _imp->forward, _imp->y_at_most_one, _imp->y_implies_x, _imp->x_implies_y, [&](int node, int position) { return _imp->sub_gates[_imp->distinct_sub_gates.at(node).at(position)].forward; }, root, root_line);
-    vector<vector<const tuple<int, int, int, string> *>> rows_by_p(n);
+    vector<vector<const ModelAdjacencyRow *>> rows_by_p(n);
     for (auto & row : _imp->hom_proofs->model_adjacency_labels())
-        if (used[std::get<0>(row)].contains(std::get<1>(row)))
-            rows_by_p[std::get<0>(row)].push_back(&row);
+        if (used[row.p].contains(row.t))
+            rows_by_p[row.p].push_back(&row);
     // for (t, p, q) with p before q, both of them at t in some solution
     map<tuple<long, int, int>, optional<string>> pair_hints;
 
@@ -1515,8 +1515,8 @@ auto SplitProof::finish(int root) -> void
     vector<char> permitted(_imp->target_size, 0);
     for (int first = 0; first < n; ++first) {
         for (auto * row : rows_by_p[first]) {
-            auto & [p, t, q, label] = *row;
-            auto & values = _imp->hom_proofs->model_adjacency_permitted(p, q, t);
+            [[maybe_unused]] auto & [p, t, q, slot, label] = *row;
+            auto & values = _imp->hom_proofs->model_adjacency_permitted(*row);
             for (auto & u : values)
                 permitted[u] = 1;
             auto hints = refuter.hints_for(p, t, q, &permitted);
