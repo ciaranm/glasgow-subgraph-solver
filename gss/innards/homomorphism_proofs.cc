@@ -1475,9 +1475,10 @@ auto HomomorphismProofs::emit_model(const InputGraph & pattern, const InputGraph
         n.erase(std::unique(n.begin(), n.end()), n.end());
     }
 
-    // On a directed pattern, the in-neighbours too, for the in-edge rows below. (for_each_edge
-    // gives each edge of an undirected target both ways, so this is right for one too.)
-    _directed = pattern.directed();
+    // If either graph is directed, so is the model (as in HomomorphismModel), and the
+    // in-neighbours are needed too, for the in-edge rows below. (for_each_edge gives each edge
+    // of an undirected graph both ways, so this is right for one too.)
+    _directed = pattern.directed() || target.directed();
     vector<vector<int>> target_in_neighbours;
     if (_directed) {
         target_in_neighbours.resize(target.size());
