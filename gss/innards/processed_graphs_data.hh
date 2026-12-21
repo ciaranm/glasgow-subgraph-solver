@@ -41,11 +41,11 @@ namespace gss::innards
         std::vector<int> pattern_loops, target_loops;
         bool has_loops = false;
 
-        // directed follows the *pattern*, because that is what selects the searcher's
-        // propagation path. either_graph_directed is the weaker question a supplemental-graph
-        // builder has to ask: a builder written for undirected rows is wrong on an asymmetric
-        // row whichever graph it came from (issue #97).
-        bool directed = false, either_graph_directed = false;
+        // Whether either graph is directed. It selects the searcher's propagation path, and a
+        // builder written for undirected rows is wrong on an asymmetric row whichever graph
+        // it came from (issue #97). It used to follow only the pattern, which left an
+        // undirected pattern reading a directed target's rows as if they were symmetric.
+        bool directed = false;
 
         std::list<std::string> supplemental_graph_names;
     };
