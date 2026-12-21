@@ -148,22 +148,41 @@ namespace
     // as a tree of disjunctions each telling its children apart by one vertex: the first
     // where the footprints differ. A -1 in a footprint is an image outside the clash set, so
     // not any of the members of it that another child has there.
-    auto told_apart_disjunction(SplitProof & split_proof, vector<pair<vector<int>, int>> items, const vector<unsigned> & vertices) -> int
+    //
+    // With paths, also for each item, by its position, the disjunctions above it, so that the
+    // proof can go from an item's node up to the root by their gates' rows.
+    auto told_apart_disjunction(SplitProof & split_proof, vector<pair<vector<int>, int>> items, const vector<unsigned> & vertices,
+        vector<vector<int>> * paths = nullptr) -> int
     {
-        if (1 == items.size())
-            return items[0].second;
-        unsigned p = 0;
-        while (std::all_of(items.begin(), items.end(), [&](const auto & i) { return i.first.at(p) == items[0].first.at(p); }))
-            ++p;
-        std::map<int, vector<pair<vector<int>, int>>> groups;
-        for (auto & i : items)
-            groups[i.first[p]].push_back(move(i));
-        vector<int> children, values;
-        for (auto & [value, group] : groups) {
-            values.push_back(value);
-            children.push_back(told_apart_disjunction(split_proof, move(group), vertices));
-        }
-        return split_proof.disjunction(children, int(vertices.at(p)), values);
+        if (paths)
+            paths->assign(items.size(), {});
+        auto build = [&](auto & self, vector<pair<pair<vector<int>, int>, unsigned>> here) -> int {
+            if (1 == here.size())
+                return here[0].first.second;
+            unsigned p = 0;
+            while (std::all_of(here.begin(), here.end(), [&](const auto & i) { return i.first.first.at(p) == here[0].first.first.at(p); }))
+                ++p;
+            std::map<int, vector<pair<pair<vector<int>, int>, unsigned>>> groups;
+            vector<unsigned> positions;
+            for (auto & i : here) {
+                positions.push_back(i.second);
+                groups[i.first.first[p]].push_back(move(i));
+            }
+            vector<int> children, values;
+            for (auto & [value, group] : groups) {
+                values.push_back(value);
+                children.push_back(self(self, move(group)));
+            }
+            auto node = split_proof.disjunction(children, int(vertices.at(p)), values);
+            if (paths)
+                for (auto i : positions)
+                    (*paths)[i].push_back(node);
+            return node;
+        };
+        vector<pair<pair<vector<int>, int>, unsigned>> numbered;
+        for (unsigned i = 0; i < items.size(); ++i)
+            numbered.emplace_back(move(items[i]), i);
+        return build(build, move(numbered));
     }
 }
 
@@ -190,6 +209,8 @@ namespace gss::innards
         std::shared_ptr<const FinishedTable> table;
         FootprintGates gates;
         string assumption;
+        // the line saying that under the assumption, the solutions lie in one of the nodes
+        long line = 0;
     };
 
     // A split's result, and a component's table, depend only on the domains of the vertices
@@ -1406,6 +1427,18 @@ auto HomomorphismSearcher::split_into_components(
         vector<ComponentTable> tables(n_searched);
         vector<std::shared_ptr<const FinishedTable>> finished_tables(n_searched);
         vector<FootprintGates> table_gates(n_searched);
+        // with a proof, for each table, its assumption and its line, as in ComponentResult
+        vector<string> table_assumptions(n_searched);
+        vector<long> table_lines(n_searched, 0);
+        // Hints that under the split's assumption, which excludes everything the table's
+        // excludes, the solutions lie in one of the table's nodes.
+        auto table_hints = [&](int s) -> SplitProof::Hints {
+            auto hints = _split_proof->follows_assumption_hints(result.assumption, table_assumptions[s]);
+            if (! hints || ! table_lines[s])
+                return nullopt;
+            hints->push_back(to_string(table_lines[s]));
+            return hints;
+        };
         for (int s = 0; s < n_searched; ++s) {
             int c = order[s];
             auto & table = tables[s];
@@ -1443,6 +1476,8 @@ auto HomomorphismSearcher::split_into_components(
                 ++_split_caches->component_hits;
                 finished_tables[s] = cached->second.table;
                 table_gates[s] = cached->second.gates;
+                table_assumptions[s] = cached->second.assumption;
+                table_lines[s] = cached->second.line;
                 _table_entries += finished_tables[s]->size();
                 if (tables_too_large())
                     return Outcome::TooLarge;
@@ -1492,9 +1527,11 @@ auto HomomorphismSearcher::split_into_components(
                         table_gates[s].emplace(key, node);
                         conclusion.push_back(_split_proof->gate(node));
                     }
-                    _split_proof->rup(conclusion, true);
+                    searched.line = _split_proof->rup(conclusion, true);
                     derive_footprints(table_gates[s], table.vertices);
                     searched.gates = table_gates[s];
+                    table_assumptions[s] = searched.assumption;
+                    table_lines[s] = searched.line;
                 }
 
                 finished_tables[s] = std::make_shared<FinishedTable>(table.vertices.size(), table.counts);
@@ -1508,8 +1545,9 @@ auto HomomorphismSearcher::split_into_components(
             }
 
             if (finished_tables[s]->empty()) {
+                // the split's assumption gives the table's, which says it cannot hold
                 if (_split_proof)
-                    _split_proof->rup({"~" + result.assumption}, true);
+                    _split_proof->rup({"~" + result.assumption}, true, table_hints(s));
                 return Outcome::Done;
             }
         }
@@ -1545,24 +1583,52 @@ auto HomomorphismSearcher::split_into_components(
         // injectivity keep them off their images; and at most one is at each value, by
         // injectivity. Or that they cannot both hold, because some free set has more
         // vertices than values. Returns the lines, for forgetting.
+        //
+        // The hints say what the premises do over x: the assumption keeps each vertex in its
+        // domain, and each entry's footprint puts its vertices at their images. To reach the
+        // new entry's node, up goes the rows of the node for the pair, which is the and of
+        // the entries' nodes and the distinct nodes, and of the disjunctions above it.
         auto place_free_sets_proof = [&](vector<string> premises, const vector<vector<int>> & set_values, bool possible,
-                                         optional<int> new_node) -> vector<long> {
+                                         optional<int> new_node, const SplitProof::Hints & hints, const SplitProof::Hints & up) -> vector<long> {
             if (! possible) {
                 // place_free_sets stopped at the free set with too few values, which is the
                 // last one it looked at, and that set alone is the contradiction. The sets
                 // before it have no distinct nodes for this pair, which was never made, so
                 // there are no gates to refer to.
                 auto f = set_values.size() - 1;
-                return _split_proof->distinct_impossible(premises, free_sets[f].vertices, set_values[f]);
+                return _split_proof->distinct_impossible(premises, free_sets[f].vertices, set_values[f], hints);
             }
             vector<long> lines;
+            SplitProof::Hints conclusion_hints = up;
             for (unsigned f = 0; f < set_values.size(); ++f) {
-                auto more = _split_proof->distinct_lemmas(premises, free_sets[f].vertices, set_values[f]);
+                auto more = _split_proof->distinct_lemmas(premises, free_sets[f].vertices, set_values[f], hints);
                 lines.insert(lines.end(), more.begin(), more.end());
+                auto distinct = _split_proof->distinct_hints(free_sets[f].vertices, set_values[f]);
+                if (conclusion_hints && distinct) {
+                    conclusion_hints->insert(conclusion_hints->end(), distinct->begin(), distinct->end());
+                    for (auto & l : more)
+                        conclusion_hints->push_back(to_string(l));
+                }
+                else
+                    conclusion_hints = nullopt;
             }
             premises.push_back(_split_proof->gate(*new_node));
-            lines.push_back(_split_proof->rup(premises, true));
+            lines.push_back(_split_proof->rup(premises, true, conclusion_hints));
             return lines;
+        };
+
+        // Hints for the premises of a pair: the split's assumption, and the two entries'
+        // footprints.
+        auto pair_hints = [&](int left, const vector<unsigned> & left_vertices, std::span<const int> left_key,
+                              int right, const vector<unsigned> & right_vertices, std::span<const int> right_key) -> SplitProof::Hints {
+            auto hints = _split_proof->assumption_hints(result.assumption);
+            auto l = _split_proof->footprint_hints(left, left_vertices, left_key);
+            auto r = _split_proof->footprint_hints(right, right_vertices, right_key);
+            if (! hints || ! l || ! r)
+                return nullopt;
+            hints->insert(hints->end(), l->begin(), l->end());
+            hints->insert(hints->end(), r->begin(), r->end());
+            return hints;
         };
 
         // Combine the tables one component at a time, keeping in the footprint only the
@@ -1626,7 +1692,13 @@ auto HomomorphismSearcher::split_into_components(
                 vector<int> key;
                 vector<vector<int>> values;
                 bool possible;
+                // the left entry's position, and the pair's among its new entry's parts
+                std::size_t left;
+                std::size_t part;
             };
+            // with a proof, for each new entry's parts, the left entry's position, the pair's
+            // node, and whether that is an and of its own, rather than the right entry's node
+            std::map<vector<int>, vector<std::tuple<std::size_t, int, bool>>> part_origins;
             vector<Placed> placed;
             vector<int> key(take.size());
             loooong ways;
@@ -1676,7 +1748,8 @@ auto HomomorphismSearcher::split_into_components(
                     set_values.clear();
                     bool possible = ! place || place_free_sets(left_key, right_key, ways, _split_proof ? &set_values : nullptr);
                     if (place && _split_proof && _split_proof->proving())
-                        placed.push_back(Placed{combined->key_vector(l), right_table.key_vector(r), key, set_values, possible});
+                        placed.push_back(Placed{combined->key_vector(l), right_table.key_vector(r), key, set_values, possible, l,
+                            possible && next_parts.contains(key) ? next_parts[key].size() : 0});
                     if (! possible)
                         continue;
 
@@ -1705,7 +1778,10 @@ auto HomomorphismSearcher::split_into_components(
                         for (unsigned f = 0; f < set_values.size(); ++f)
                             children.push_back(_split_proof->distinct(free_sets[f].vertices, set_values[f]));
                         both.insert(both.end(), right_key_vector.begin(), right_key_vector.end());
-                        next_parts[key].emplace_back(move(both), _split_proof->conjunction(children));
+                        auto node = _split_proof->conjunction(children);
+                        next_parts[key].emplace_back(move(both), node);
+                        if (_split_proof->proving())
+                            part_origins[key].emplace_back(l, node, children.size() > 1);
                     }
                 }
             }
@@ -1718,20 +1794,59 @@ auto HomomorphismSearcher::split_into_components(
                 // pair leads to its new entry, or cannot happen, by a lemma of its own
                 // first. Then that the split's solutions so far lie in one of the new
                 // entries.
+                //
+                // With a proof, each of those steps is hinted. Under the assumption, a
+                // combined entry's node and none of its new entries' nodes, each right entry's
+                // node fails: for a pair, down from the new entry's node through the
+                // disjunctions to the pair's node, and its row, or the pair's own lemma when
+                // placing free sets; for a clash, by the two footprints and injectivity. Then
+                // the table's line, under its own assumption, which the split's gives, is the
+                // contradiction.
+                const bool hinting = _split_proof->proving();
+                vector<vector<string>> left_hints(hinting ? combined->size() : 0);
+                std::map<vector<int>, vector<vector<string>>> ups;
                 FootprintGates next_gates;
                 auto both_vertices = layout;
                 both_vertices.insert(both_vertices.end(), table.vertices.begin(), table.vertices.end());
-                for (auto & [k, parts] : next_parts)
-                    next_gates.emplace(k, told_apart_disjunction(*_split_proof, parts, both_vertices));
+                for (auto & [k, parts] : next_parts) {
+                    vector<vector<int>> paths;
+                    next_gates.emplace(k, told_apart_disjunction(*_split_proof, parts, both_vertices, hinting ? &paths : nullptr));
+                    if (! hinting)
+                        continue;
+                    auto & origins = part_origins.at(k);
+                    auto & up = ups[k];
+                    for (unsigned i = 0; i < parts.size(); ++i) {
+                        auto & [l, node, is_and] = origins[i];
+                        vector<string> rows;
+                        for (auto n : paths[i])
+                            rows.push_back(to_string(_split_proof->gate_from_children(n)));
+                        if (is_and)
+                            rows.push_back(to_string(_split_proof->gate_from_children(node)));
+                        if (! place)
+                            left_hints[l].insert(left_hints[l].end(), rows.begin(), rows.end());
+                        up.push_back(move(rows));
+                    }
+                }
                 vector<long> steps;
                 for (auto & pair_placed : placed) {
-                    vector<string> premises{"~" + result.assumption, "~" + _split_proof->gate(table_gates[s].at(pair_placed.right_key))};
-                    if (auto left = combined_gates.at(pair_placed.left_key); -1 != left)
+                    auto left = combined_gates.at(pair_placed.left_key), right = table_gates[s].at(pair_placed.right_key);
+                    vector<string> premises{"~" + result.assumption, "~" + _split_proof->gate(right)};
+                    if (-1 != left)
                         premises.push_back("~" + _split_proof->gate(left));
+                    auto hints = pair_hints(left, layout, pair_placed.left_key, right, table.vertices, pair_placed.right_key);
+                    SplitProof::Hints up;
+                    if (pair_placed.possible)
+                        up = ups.at(pair_placed.key).at(pair_placed.part);
                     auto lines = place_free_sets_proof(premises, pair_placed.values, pair_placed.possible,
-                        pair_placed.possible ? optional<int>{next_gates.at(pair_placed.key)} : nullopt);
+                        pair_placed.possible ? optional<int>{next_gates.at(pair_placed.key)} : nullopt, hints, up);
                     steps.insert(steps.end(), lines.begin(), lines.end());
+                    left_hints[pair_placed.left].push_back(to_string(lines.back()));
                 }
+                std::unordered_map<vector<int>, std::size_t, FootprintHash> position_of;
+                if (hinting)
+                    for (std::size_t l = 0; l < combined->size(); ++l)
+                        position_of.emplace(combined->key_vector(l), l);
+                vector<long> left_lines;
                 for (auto * left_entry : in_key_order(combined_gates)) {
                     if (! _split_proof->proving())
                         break;
@@ -1742,12 +1857,42 @@ auto HomomorphismSearcher::split_into_components(
                     if (auto g = goes_into.find(left_key); g != goes_into.end())
                         for (auto & k : g->second)
                             literals.push_back(_split_proof->gate(next_gates.at(k)));
-                    steps.push_back(_split_proof->rup(literals, true));
+                    auto l = position_of.at(left_key);
+                    auto hints = table_hints(s);
+                    if (hints) {
+                        hints->insert(hints->end(), left_hints[l].begin(), left_hints[l].end());
+                        std::unordered_map<int, unsigned> at;
+                        for (auto a : compare_left)
+                            if (-1 != left_key[a])
+                                at.emplace(left_key[a], a);
+                        for (std::size_t r = 0; r < right_table.size() && hints; ++r) {
+                            auto right_key = right_table.key(r);
+                            for (auto b : compare_right)
+                                if (auto c = at.find(right_key[b]); -1 != right_key[b] && c != at.end()) {
+                                    auto clash = _split_proof->clash_hints(left_node, layout[c->second],
+                                        table_gates[s].at(right_table.key_vector(r)), table.vertices[b], right_key[b]);
+                                    if (clash)
+                                        hints->insert(hints->end(), clash->begin(), clash->end());
+                                    else
+                                        hints = nullopt;
+                                    break;
+                                }
+                        }
+                    }
+                    left_lines.push_back(_split_proof->rup(literals, true, hints));
+                    steps.push_back(left_lines.back());
                 }
                 vector<string> literals{"~" + result.assumption};
                 for (auto * entry : in_key_order(next_gates))
                     literals.push_back(_split_proof->gate(entry->second));
-                auto line = _split_proof->rup(literals, true);
+                // each combined entry goes into one of the new entries, and the split's
+                // solutions so far are in one of the combined entries
+                vector<string> hints;
+                for (auto & l : left_lines)
+                    hints.push_back(to_string(l));
+                if (combined_line)
+                    hints.push_back(to_string(*combined_line));
+                auto line = _split_proof->rup(literals, true, hints);
                 if (combined_line)
                     steps.push_back(*combined_line);
                 _split_proof->forget(steps);
@@ -1784,7 +1929,11 @@ auto HomomorphismSearcher::split_into_components(
                 if (_split_proof->proving()) {
                     // the last line is what is wanted: that under the assumption, the
                     // node holds, or that the assumption does not
-                    auto lines = place_free_sets_proof({"~" + result.assumption}, set_values, possible, node);
+                    SplitProof::Hints up = vector<string>{};
+                    if (node && set_values.size() > 1)
+                        up->push_back(to_string(_split_proof->gate_from_children(*node)));
+                    auto lines = place_free_sets_proof({"~" + result.assumption}, set_values, possible, node,
+                        _split_proof->assumption_hints(result.assumption), up);
                     lines.pop_back();
                     _split_proof->forget(lines);
                 }

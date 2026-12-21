@@ -228,7 +228,24 @@ struct SplitProof::Imp
     // the two halves of each copy y_p_t <-> x_p_t, and the at-most-one rows over y
     vector<vector<long>> y_implies_x, x_implies_y;
     vector<long> y_at_most_one;
+
+    // With the premises' hints, u is at none of these values over x either, given that it is
+    // at none of them over y, and so its at-least-one row is the contradiction.
+    auto off_values_hints(const optional<vector<string>> & premises, int u, const vector<int> & values) const -> optional<vector<string>>
+    {
+        if (! premises)
+            return std::nullopt;
+        auto result = *premises;
+        for (auto & t : values)
+            result.push_back(to_string(x_implies_y[u][t]));
+        result.push_back(proof->at_least_one_value_label(u));
+        return result;
+    }
     int number_of_assumptions = 0;
+
+    // Each assumption's two rows: with it, none of its excluded assignments is made (0 if
+    // it excludes none), and with none of them made, it holds.
+    map<string, pair<long, long>> assumption_rows;
 
     // The statement so far, if it is to be kept, or for the end of the proof. Its nodes'
     // counts are only filled in at the end. For a proof, also each node's gate rows, and for
@@ -294,8 +311,9 @@ struct SplitProof::Imp
         }
     }
 
-    // The (node, pattern vertex, target vertex) triples that derive_footprints has derived.
-    std::set<tuple<int, int, int>> footprint_lemmas;
+    // The (node, pattern vertex, target vertex) triples that derive_footprints has derived,
+    // with their lines.
+    map<tuple<int, int, int>, long> footprint_lemmas;
 
     // A distinct node's gate is the and of sub-gates, each defined over y, and shared
     // between nodes: "u is at one of these values", and "at most one of these vertices is
@@ -305,6 +323,8 @@ struct SplitProof::Imp
     {
         string name, constraint;
         long forward = 0, backward = 0;
+        // for an at-most-one sub-gate, the line saying that it holds
+        long holds = 0;
     };
     vector<SubGate> sub_gates;
     map<pair<int, vector<int>>, int> in_set_gates;
@@ -426,6 +446,7 @@ struct SplitProof::Imp
                 injectivity_lemmas.push_back(note_line(proof->emit_proof_line(
                     "pol " + to_string(sub_gates[where->second].backward) + " " + to_string(amo) + " + s ;")));
             });
+            sub_gates[where->second].holds = injectivity_lemmas.back();
             on_take_back([this, key = where->first] {
                 injectivity_lemmas.pop_back();
                 at_most_one_gates.erase(key);
@@ -623,7 +644,8 @@ auto SplitProof::distinct(const vector<int> & vertices, const vector<int> & valu
     return where->second;
 }
 
-auto SplitProof::distinct_lemmas(const vector<string> & premises, const vector<int> & vertices, const vector<int> & values) -> vector<long>
+auto SplitProof::distinct_lemmas(const vector<string> & premises, const vector<int> & vertices, const vector<int> & values,
+    const Hints & hints) -> vector<long>
 {
     vector<long> result;
     if (! _imp->proof)
@@ -632,12 +654,17 @@ auto SplitProof::distinct_lemmas(const vector<string> & premises, const vector<i
         auto h = _imp->in_set_gates.at(pair{u, values});
         auto literals = premises;
         literals.push_back(_imp->sub_gates[h].name);
-        result.push_back(rup(literals, true));
+        // without the sub-gate, u is at none of the values over y
+        auto these = _imp->off_values_hints(hints, u, values);
+        if (these)
+            these->push_back(to_string(_imp->sub_gates[h].backward));
+        result.push_back(rup(literals, true, these));
     }
     return result;
 }
 
-auto SplitProof::distinct_impossible(const vector<string> & premises, const vector<int> & vertices, const vector<int> & values) -> vector<long>
+auto SplitProof::distinct_impossible(const vector<string> & premises, const vector<int> & vertices, const vector<int> & values,
+    const Hints & hints) -> vector<long>
 {
     vector<long> result;
     if (! _imp->proof)
@@ -648,7 +675,7 @@ auto SplitProof::distinct_impossible(const vector<string> & premises, const vect
         auto literals = premises;
         for (auto & t : values)
             literals.push_back(y(u, t));
-        result.push_back(rup(literals, true));
+        result.push_back(rup(literals, true, _imp->off_values_hints(hints, u, values)));
     }
     if (! values.empty()) {
         string line = "pol";
@@ -672,6 +699,71 @@ auto SplitProof::statement_variable(int v, int t) const -> string
     return y(v, t);
 }
 
+auto SplitProof::assumption_hints(const string & name) const -> Hints
+{
+    auto where = _imp->assumption_rows.find(name);
+    if (where == _imp->assumption_rows.end())
+        return std::nullopt;
+    vector<string> result;
+    if (where->second.first)
+        result.push_back(to_string(where->second.first));
+    return result;
+}
+
+auto SplitProof::follows_assumption_hints(const string & name, const string & other) const -> Hints
+{
+    auto mine = assumption_hints(name);
+    auto theirs = _imp->assumption_rows.find(other);
+    if (! mine || theirs == _imp->assumption_rows.end())
+        return std::nullopt;
+    if (other != name)
+        mine->push_back(to_string(theirs->second.second));
+    return mine;
+}
+
+auto SplitProof::footprint_hints(int node, const vector<unsigned> & vertices, std::span<const int> key) const -> Hints
+{
+    vector<string> result;
+    if (-1 == node)
+        return result;
+    for (unsigned i = 0; i < key.size(); ++i)
+        if (-1 != key[i]) {
+            auto where = _imp->footprint_lemmas.find(tuple{node, int(vertices[i]), key[i]});
+            if (where == _imp->footprint_lemmas.end() || ! where->second)
+                return std::nullopt;
+            result.push_back(to_string(where->second));
+            result.push_back(to_string(_imp->y_implies_x[vertices[i]][key[i]]));
+            result.push_back(_imp->proof->injectivity_label(key[i]));
+        }
+    return result;
+}
+
+auto SplitProof::clash_hints(int a, int v, int b, int w, int t) const -> Hints
+{
+    auto one = _imp->footprint_lemmas.find(tuple{a, v, t}), other = _imp->footprint_lemmas.find(tuple{b, w, t});
+    if (one == _imp->footprint_lemmas.end() || other == _imp->footprint_lemmas.end() || ! one->second || ! other->second)
+        return std::nullopt;
+    return vector<string>{to_string(one->second), to_string(_imp->y_implies_x[v][t]), _imp->proof->injectivity_label(t),
+        to_string(other->second), to_string(_imp->y_implies_x[w][t])};
+}
+
+auto SplitProof::gate_from_children(int node) const -> long
+{
+    return _imp->backward.at(node);
+}
+
+auto SplitProof::distinct_hints(const vector<int> & vertices, const vector<int> & values) const -> Hints
+{
+    auto where = _imp->distincts.find(pair{vertices, values});
+    if (where == _imp->distincts.end())
+        return std::nullopt;
+    vector<string> result{to_string(_imp->backward.at(where->second))};
+    for (auto & i : _imp->distinct_sub_gates.at(where->second))
+        if (_imp->sub_gates[i].holds)
+            result.push_back(to_string(_imp->sub_gates[i].holds));
+    return result;
+}
+
 auto SplitProof::assumption(const vector<pair<int, int>> & excluded) -> string
 {
     auto name = "sa" + to_string(++_imp->number_of_assumptions);
@@ -684,22 +776,31 @@ auto SplitProof::assumption(const vector<pair<int, int>> & excluded) -> string
         all += " 1 ~x" + proof.variable_name(v, t);
         not_all += " 1 x" + proof.variable_name(v, t);
     }
+    long all_line = 0, not_all_line = 0;
     proof.at_level_zero([&] {
         if (! excluded.empty())
-            _imp->note_line(proof.emit_proof_line(all + " >= " + k + " : " + name + " -> 0 ;"));
-        _imp->note_line(proof.emit_proof_line(not_all + " >= 1 : " + name + " -> 1 ;"));
+            all_line = _imp->note_line(proof.emit_proof_line(all + " >= " + k + " : " + name + " -> 0 ;"));
+        not_all_line = _imp->note_line(proof.emit_proof_line(not_all + " >= 1 : " + name + " -> 1 ;"));
     });
+    _imp->assumption_rows.emplace(name, pair{all_line, not_all_line});
+    _imp->on_take_back([imp = _imp.get(), name] { imp->assumption_rows.erase(name); });
     return name;
 }
 
-auto SplitProof::rup(const vector<string> & literals, bool at_level_zero) -> long
+auto SplitProof::rup(const vector<string> & literals, bool at_level_zero, const Hints & hints) -> long
 {
     if (! _imp->proof)
         return 0;
     string line = "rup";
     for (auto & l : literals)
         line += " 1 " + l;
-    line += " >= 1 ;";
+    line += " >= 1";
+    if (hints) {
+        line += " :";
+        for (auto & h : *hints)
+            line += " " + h;
+    }
+    line += " ;";
     long result = 0;
     if (at_level_zero)
         _imp->proof->at_level_zero([&] { result = _imp->note_line(_imp->proof->emit_proof_line(line)); });
@@ -719,10 +820,11 @@ auto SplitProof::derive_footprints(const vector<std::tuple<int, int, int>> & lem
     proof.at_level_zero([&] {
         for (auto & lemma : lemmas) {
             // a shared node may have been here before
-            if (! _imp->footprint_lemmas.insert(lemma).second)
+            auto [where, inserted] = _imp->footprint_lemmas.emplace(lemma, 0);
+            if (! inserted)
                 continue;
             auto & [node, v, t] = lemma;
-            _imp->note_line(proof.emit_proof_line("rup 1 ~" + gate(node) + " 1 " + statement_variable(v, t) + " >= 1 ;"));
+            where->second = _imp->note_line(proof.emit_proof_line("rup 1 ~" + gate(node) + " 1 " + statement_variable(v, t) + " >= 1 ;"));
             _imp->on_take_back([imp = _imp.get(), lemma] { imp->footprint_lemmas.erase(lemma); });
         }
     });

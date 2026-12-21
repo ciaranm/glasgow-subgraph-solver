@@ -559,6 +559,21 @@ The statement mirrors the search.
   propagation, as before.
 - **Regrouping.** A split's result, regrouped by footprint over the enclosing table, goes back
   to the search node as that node's entries.
+- **Hints.** The combining steps are hinted RUPs. Unhinted, each propagates the assumption
+  and the entries' gates through every gate definition and nogood written so far, and on some
+  instances that was most of VeriPB's time. The hints are:
+  - the split's assumption's row and, for a table, the component's assumption's row and the
+    table's line;
+  - the entries' footprint lemmas, the copies `y -> x`, and injectivity;
+  - the rows of the `or`s from a new entry's node down to a pair's node, and the pair's `and`;
+  - a `distinct` node's row, its at-most-one facts, and the pair's "at one of the values"
+    lemmas;
+  - for a left entry going into its new entries, each right entry's pair, or its clash.
+
+  VeriPB propagates over the hints alone, so a missing one fails the check. Where a line that
+  a step needs cannot be found, such as a footprint lemma, the step is left unhinted instead
+  (an empty `SplitProof::Hints`). The table's own line and the search's steps stay
+  unhinted, since their reasons are whatever the search propagated.
 
 Every `or` the search writes has its children told apart by one pattern vertex, which the
 proof relies on (`SplitProof::disjunction`):
