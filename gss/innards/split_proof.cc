@@ -578,7 +578,8 @@ auto SplitProof::begin() -> void
 
 auto SplitProof::cube(vector<pair<int, int>> assignment) -> int
 {
-    // the search's assignments can list a vertex more than once, always with the same value
+    // in a canonical order, so that the same cube shares one node (and a repeated pair is
+    // one literal)
     std::sort(assignment.begin(), assignment.end());
     assignment.erase(std::unique(assignment.begin(), assignment.end()), assignment.end());
     vector<int> contents{int(CountingNodeKind::Cube)};
