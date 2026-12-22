@@ -66,6 +66,11 @@ Injective and non-injective proofs support supplemental graphs, distance-3 (`--d
 neighbourhood degree sequences, and clique-size constraints (`--cliques`), on both loopless and
 loopy instances.
 
+Graphlet supplemental graphs (`--graphlets`, `--graphlet-graph`) are proved too, without extension
+variables, by an anchored pigeonhole over copies of the graphlet; see
+[graphlet-supplementals.md](graphlet-supplementals.md). They are fully injective and undirected only,
+and are not built under proof logging when degrees are exact.
+
 Local injectivity (`--locally-injective`) is encoded by *neighbourhood*-injectivity constraints
 (`@linj`): for each pattern vertex `v` and target `t`, at most one of `v`'s neighbours maps to `t`
 (its closed neighbourhood if `v` has a self-loop). The degree, NDS and exact-path-graph derivations

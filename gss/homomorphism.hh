@@ -108,6 +108,18 @@ namespace gss
         /// Any extra shapes to use, with injectivity and count
         std::list<std::tuple<std::unique_ptr<InputGraph>, bool, int>> extra_shapes;
 
+        /// Graphlet supplemental graphs to add, by name, such as paw_E_c2 or path4_N_c1
+        /// (experimental; injective or induced, undirected, see
+        /// dev_docs/graphlet-supplementals.md). Refused if the problem is not one of those.
+        std::vector<std::string> graphlet_graphs;
+
+        /// Pick at most one graphlet supplemental graph by sampling, if it looks cheap and
+        /// useful (experimental; skipped silently where graphlet graphs are not supported).
+        bool graphlets = false;
+
+        /// With graphlets: how many pattern and how many target vertices to sample.
+        unsigned graphlet_samples = 64;
+
         /// Are we allowed to do clique size constraints?
         bool clique_size_constraints = false;
 

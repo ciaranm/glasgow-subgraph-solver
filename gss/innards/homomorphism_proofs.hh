@@ -196,6 +196,11 @@ namespace gss::innards
         // of n_t in shape graph g"), recording its label in the shared adjacency cache.
         auto emit_shape_graph(int g, int p, int q, int t, const std::vector<int> & n_t) -> void;
 
+        // Graphlet supplemental graphs (see prove_graphlet_graph)
+        auto emit_graphlet_row(const std::shared_ptr<struct GraphletProofData> & data, int g, int p, int q, int t) -> void;
+        auto graphlet_lemma(GraphletProofData & data, int p, int q, int t, int u) -> long;
+        auto graphlet_pol(const std::vector<std::pair<std::string, long>> & terms) -> long;
+
     public:
         HomomorphismProofs(const std::shared_ptr<Proof> & proof, const InputGraph & pattern, const InputGraph & target);
 
@@ -247,6 +252,11 @@ namespace gss::innards
         auto prove_distance3_graphs(const ProcessedGraphsData & graphs, unsigned max_graphs, unsigned slot,
             const std::set<std::pair<int, int>> & covered_by_exact_path) -> void;
         auto prove_extra_shape(const ProcessedGraphsData & graphs, unsigned max_graphs, unsigned slot) -> void;
+
+        // Register the lazy derivations of a graphlet graph's rows: for q in P_g(p) and
+        // every t, p -> t implies q -> some u in T_g(t). relation is 2 * type + (0 for E, 1 for N),
+        // threshold the number of copies. Called while the original-graph rows are loop-stripped.
+        auto prove_graphlet_graph(const ProcessedGraphsData & graphs, unsigned max_graphs, unsigned slot, int relation, unsigned threshold) -> void;
 
         // A degree/NDS check needs the graph-g adjacency constraint for head (p->t, q). If
         // subsumption elision dropped it, re-derive it (a weakening of the kept stronger

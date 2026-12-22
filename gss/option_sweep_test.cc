@@ -93,6 +93,7 @@ namespace
                                                                                                                         : 0); }},
             {"distance3", 2, [](HomomorphismParams & p, int v) { p.distance3 = (v == 1); }},
             {"k4", 2, [](HomomorphismParams & p, int v) { p.k4 = (v == 1); }},
+            {"graphlets", 2, [](HomomorphismParams & p, int v) { p.graphlets = (v == 1); }},
             {"nds", 2, [](HomomorphismParams & p, int v) { p.no_nds = (v == 1); }},
             {"cliques", 2, [](HomomorphismParams & p, int v) { p.clique_size_constraints = (v == 1); }},
             {"cliques-on-supplementals", 2, [](HomomorphismParams & p, int v) { p.clique_size_constraints_on_supplementals = (v == 1); }},
@@ -259,6 +260,7 @@ namespace
             {"nds", 0}, // on
             {"distance3", 1},
             {"k4", 1},
+            {"graphlets", 1},
             {"cliques", 1},
             {"cliques-on-supplementals", 1},
         };

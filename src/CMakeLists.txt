@@ -410,6 +410,15 @@ if(VERIPB_EXECUTABLE)
             $<TARGET_FILE:glasgow_subgraph_solver> ${VERIPB_EXECUTABLE}
             $<TARGET_FILE:create_random_graph> ${CMAKE_CURRENT_BINARY_DIR})
 
+    # Graphlet supplemental graphs (dev_docs/graphlet-supplementals.md): every relation, and
+    # sampled selection, on random loopless and loopy instances, plain, induced, counting and
+    # staged, each proof checked and each answer compared with a run without them; and the
+    # directed refusal.
+    add_test(NAME graphlet_proof_sweep
+        COMMAND ${CMAKE_SOURCE_DIR}/test-instances/graphlet_proof_sweep.bash
+            $<TARGET_FILE:glasgow_subgraph_solver> ${VERIPB_EXECUTABLE}
+            $<TARGET_FILE:create_random_graph> ${CMAKE_CURRENT_BINARY_DIR}/graphlet_proof_sweep)
+
     # End-to-end verified-pipeline tests through the CakePB checker. Only registered
     # when cake_pb_iso was found (see CAKE_PB_ISO_EXECUTABLE in the top-level
     # CMakeLists); a checkout without it just skips these. The pipeline checks the

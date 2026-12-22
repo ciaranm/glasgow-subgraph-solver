@@ -31,6 +31,15 @@ namespace gss::innards
     // building the relation on the underlying undirected graphs rather than by a guard here.
     auto supports_extra_shapes(const HomomorphismParams & params) -> bool;
 
+    // A graphlet graph (--graphlets, --graphlet-graph) relates two vertices when at least C
+    // copies of a connected graphlet on three or four vertices relate them in a given way. A
+    // mapping takes copies to distinct copies, and keeps how they relate the pair, only if it
+    // keeps the copies' vertices apart, so this needs full injectivity, as for extra shapes.
+    // Unlike extra shapes, the builder and its proof derivation are written for undirected
+    // rows only, so directed is whether *either* graph is directed, and refused. Loops are
+    // fine: copies are made of loop-free edges, which an injective mapping keeps loop-free.
+    auto supports_graphlet_graphs(const HomomorphismParams & params, bool directed) -> bool;
+
     auto might_have_watches(const HomomorphismParams & params) -> bool;
 
     auto is_nonshrinking(const HomomorphismParams & params) -> bool;
