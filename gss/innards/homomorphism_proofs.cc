@@ -3,6 +3,7 @@
 #include <gss/innards/homomorphism_proofs.hh>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <map>
 #include <memory>
@@ -2016,4 +2017,470 @@ auto HomomorphismProofs::model_adjacency_permitted(const ModelAdjacencyRow & row
 auto HomomorphismProofs::model_adjacency_labels() const -> const std::vector<ModelAdjacencyRow> &
 {
     return _model_adjacency_labels;
+}
+
+// Graphlet supplemental graphs (see dev_docs/graphlet-supplementals.md). A copy of a connected graphlet on k = 3 or 4 vertices is
+// an edge subset; it relates the pair at its positions 0 and 1 as E if they are adjacent in the copy,
+// N if not. In a copy, an anchor is an extra vertex (position 2, or 3 when k = 4) with the most copy
+// edges to positions 0 and 1: there is one, of weight 2, or two, of weight 1 each, so every copy
+// weighs 2, and an injective homomorphism maps a copy anchored at x to a distinct copy anchored at
+// x's image, with the same weight. By connectivity an anchor has a copy edge to position 0 or 1, and
+// the other extra has one to position 0, 1 or 2.
+//
+// Row (g, p, q, t): restrict q to a region R around t (adjacency, or two or three hops), then for each
+// u in R outside T_g(t), refute p -> t and q -> u (graphlet_lemma): with m < C target copies of (t,
+// u), take m + 1 pattern copies of (p, q). For each pattern anchor x, of weight g(x), x goes to the
+// intersection Z(x) of the neighbourhoods of its pattern neighbours' images among t and u; each z in
+// Z(x) at which the copies anchored at x cannot all land (the inner pigeonhole over their other
+// extras y, each confined by its own adjacency rows) is cancelled; and the outer pigeonhole over the
+// anchors, with injectivity, then fails, since the anchors weigh 2(m + 1) and the remaining images at
+// most 2m.
+namespace gss::innards
+{
+    struct GraphletProofData
+    {
+        int relation;
+        unsigned threshold;
+        int k;
+        unsigned n_p, n_t;
+        std::vector<SVOBitset> pat, tgt, tgt_row;
+
+        // by k and present-pair mask over the positions' pairs: each copy's anchors (bit 0 for
+        // position 2, bit 1 for position 3)
+        std::array<std::vector<std::vector<unsigned>>, 5> table;
+
+        struct Copy
+        {
+            int x, y;
+            unsigned anchors;
+        };
+        std::map<std::pair<int, int>, std::vector<Copy>> pattern_copies;
+    };
+}
+
+namespace
+{
+    struct GraphletType
+    {
+        int k;
+        std::array<int, 4> degrees;
+    };
+    // The same types, in the same order, as the builder's table in homomorphism_model.cc: kept
+    // separate, so that a slip in either shows up as a proof that does not verify.
+    constexpr std::array<GraphletType, 8> graphlet_types{{{3, {1, 1, 2, 0}}, {3, {2, 2, 2, 0}}, {4, {1, 1, 1, 3}},
+        {4, {1, 1, 2, 2}}, {4, {1, 2, 2, 3}}, {4, {2, 2, 2, 2}}, {4, {2, 2, 3, 3}}, {4, {3, 3, 3, 3}}}};
+
+    // sorts the first k <= 4 entries (by hand: std::sort(begin, begin + k) draws a spurious
+    // -Warray-bounds from GCC, which cannot see that k <= 4)
+    auto graphlet_sort_first(std::array<int, 4> & a, int k) -> void
+    {
+        for (int i = 1; i < k; ++i)
+            for (int j = i; j > 0 && a[j - 1] > a[j]; --j)
+                std::swap(a[j - 1], a[j]);
+    }
+
+    auto graphlet_pairs(int k) -> std::vector<std::pair<int, int>>
+    {
+        std::vector<std::pair<int, int>> pr;
+        for (int i = 0; i < k; ++i)
+            for (int j = i + 1; j < k; ++j)
+                pr.emplace_back(i, j);
+        return pr;
+    }
+
+    // the present-pair mask of the vertices vs (positions 0..k-1) in adjacency rows adj
+    auto graphlet_mask(const std::vector<SVOBitset> & adj, const std::array<int, 4> & vs, int k) -> unsigned
+    {
+        unsigned mask = 0, e = 0;
+        for (int i = 0; i < k; ++i)
+            for (int j = i + 1; j < k; ++j, ++e)
+                if (adj[vs[i]].test(vs[j]))
+                    mask |= 1u << e;
+        return mask;
+    }
+
+    struct TargetCopies
+    {
+        unsigned m = 0;
+        std::map<int, unsigned> f; // weight anchored at z
+        std::map<std::pair<int, int>, unsigned> m_zw; // weight anchored at z with other extra w
+    };
+}
+
+auto HomomorphismProofs::graphlet_pol(const std::vector<std::pair<std::string, long>> & terms) -> long
+{
+    std::string pol = "pol";
+    bool first = true;
+    for (auto & [label, mult] : terms) {
+        if (mult <= 0)
+            continue;
+        pol += " " + label;
+        if (mult != 1)
+            pol += " " + std::to_string(mult) + " *";
+        if (! first)
+            pol += " +";
+        first = false;
+    }
+    if (first)
+        throw ProofError{"Oops, there's a bug: empty graphlet pol"};
+    return _proof->emit_proof_line(pol + " s ;");
+}
+
+auto HomomorphismProofs::prove_graphlet_graph(const ProcessedGraphsData & graphs, unsigned max_graphs, unsigned slot, int relation,
+    unsigned threshold) -> void
+{
+    const unsigned pattern_size = _pattern_names.size();
+    const unsigned target_size = _target_names.size();
+
+    auto data = make_shared<GraphletProofData>();
+    data->relation = relation;
+    data->threshold = threshold;
+    data->k = graphlet_types[relation / 2].k;
+    data->n_p = pattern_size;
+    data->n_t = target_size;
+    for (unsigned p = 0; p < pattern_size; ++p) {
+        data->pat.push_back(graphs.pattern_graph_rows[p * max_graphs + 0]);
+        data->pat.back().reset(p);
+    }
+    for (unsigned t = 0; t < target_size; ++t) {
+        data->tgt.push_back(graphs.target_graph_rows[t * max_graphs + 0]);
+        data->tgt.back().reset(t);
+        data->tgt_row.push_back(graphs.target_graph_rows[t * max_graphs + slot]);
+    }
+
+    // the table of copies by present-pair mask
+    for (int k = 3; k <= 4; ++k) {
+        auto pr = graphlet_pairs(k);
+        int e_count = pr.size();
+        auto & tab = data->table[k];
+        tab.assign(1u << e_count, {});
+        if (k != data->k)
+            continue;
+        std::array<int, 4> want = graphlet_types[relation / 2].degrees;
+        graphlet_sort_first(want, k);
+        for (unsigned present = 0; present < (1u << e_count); ++present)
+            for (unsigned sub = present;; sub = (sub - 1) & present) {
+                std::array<int, 4> deg{0, 0, 0, 0};
+                for (int e = 0; e < e_count; ++e)
+                    if (sub >> e & 1)
+                        ++deg[pr[e].first], ++deg[pr[e].second];
+                std::array<int, 4> sorted = deg;
+                graphlet_sort_first(sorted, k);
+                bool kind_ok = (relation % 2 == 0) == bool(sub & 1u);
+                if (kind_ok && std::equal(sorted.begin(), sorted.begin() + k, want.begin())) {
+                    unsigned anchors = 1;
+                    if (k == 4) {
+                        // copy edges from positions 2 and 3 to positions 0 and 1
+                        int c2 = 0, c3 = 0;
+                        for (int e = 0; e < e_count; ++e)
+                            if (sub >> e & 1) {
+                                auto [a, b] = pr[e];
+                                if (a <= 1 && b == 2)
+                                    ++c2;
+                                if (a <= 1 && b == 3)
+                                    ++c3;
+                            }
+                        anchors = c2 > c3 ? 1u : c3 > c2 ? 2u
+                                                         : 3u;
+                    }
+                    tab[present].push_back(anchors);
+                }
+                if (sub == 0)
+                    break;
+            }
+    }
+
+    for (unsigned p = 0; p < pattern_size; ++p)
+        for (unsigned q = 0; q < pattern_size; ++q) {
+            if (p == q || ! graphs.pattern_graph_rows[p * max_graphs + slot].test(q))
+                continue;
+            for (unsigned t = 0; t < target_size; ++t) {
+                int slot_i = int(slot), p_i = int(p), q_i = int(q), t_i = int(t);
+                register_supplemental(std::tuple<long, long, long, long>{slot_i, p_i, q_i, t_i}, p_i, t_i,
+                    [this, data, slot_i, p_i, q_i, t_i]() { emit_graphlet_row(data, slot_i, p_i, q_i, t_i); });
+            }
+        }
+}
+
+auto HomomorphismProofs::graphlet_lemma(GraphletProofData & data, int p, int q, int t, int u) -> long
+{
+    const int k = data.k;
+    auto lit = [&](bool neg, int v, int w) { return std::string{neg ? " 1 ~x" : " 1 x"} + _proof->variable_name(v, w); };
+    auto adj = [&](int v, int img, int y) { return _adjacency.labels.at(std::tuple<long, long, long, long>{0, v, y, img}); };
+
+    // copies over vertices a, b (positions 0, 1) in adjacency adj_rows: calls f(x, y, anchors) for
+    // each, y = -1 when k = 3
+    auto for_each_copy = [&](const std::vector<SVOBitset> & rows, int a, int b, auto && f) {
+        auto s = rows[a];
+        s |= rows[b];
+        s.reset(a);
+        s.reset(b);
+        for (auto x : s) {
+            if (k == 3) {
+                for (auto anchors : data.table[3][graphlet_mask(rows, {a, b, int(x), 0}, 3)])
+                    if (! f(int(x), -1, anchors))
+                        return;
+                continue;
+            }
+            auto c = s;
+            c |= rows[x];
+            c.reset(a);
+            c.reset(b);
+            c.reset(x);
+            for (auto y : c) {
+                if (s.test(y) && y < x)
+                    continue;
+                for (auto anchors : data.table[4][graphlet_mask(rows, {a, b, int(x), int(y)}, 4)])
+                    if (! f(int(x), int(y), anchors))
+                        return;
+            }
+        }
+    };
+
+    // the target's copies of (t, u)
+    TargetCopies tc;
+    for_each_copy(data.tgt, t, u, [&](int z, int w, unsigned anchors) {
+        ++tc.m;
+        unsigned weight = anchors == 3 ? 1 : 2;
+        if (anchors & 1) {
+            tc.f[z] += weight;
+            if (w != -1)
+                tc.m_zw[{z, w}] += weight;
+        }
+        if (anchors & 2) {
+            tc.f[w] += weight;
+            tc.m_zw[{w, z}] += weight;
+        }
+        return true;
+    });
+    if (tc.m >= data.threshold)
+        throw ProofError{"Oops, there's a bug: graphlet lemma for a pair with enough copies"};
+
+    // the pattern's copies of (p, q), best first: anchors adjacent to both p and q confine them most
+    auto & pcs = data.pattern_copies[{p, q}];
+    if (pcs.empty()) {
+        for_each_copy(data.pat, p, q, [&](int x, int y, unsigned anchors) {
+            pcs.push_back({x, y, anchors});
+            // a lemma needs at most threshold copies, and a few to spare lets the sort pick good ones
+            return pcs.size() < std::max<std::size_t>(256, data.threshold);
+        });
+        auto score = [&](const GraphletProofData::Copy & c) {
+            int s = 2;
+            for (int i = 0; i < 2; ++i)
+                if (c.anchors >> i & 1) {
+                    int a = i == 0 ? c.x : c.y;
+                    s = std::min(s, int(data.pat[a].test(p)) + int(data.pat[a].test(q)));
+                }
+            return s;
+        };
+        std::stable_sort(pcs.begin(), pcs.end(), [&](const auto & a, const auto & b) { return score(a) > score(b); });
+    }
+    if (pcs.size() < tc.m + 1)
+        throw ProofError{"Oops, there's a bug: too few pattern graphlet copies"};
+    unsigned use = tc.m + 1;
+
+    // anchors and their weights, and for each anchor, the other extras and their weights
+    std::map<int, long> g_of;
+    std::map<int, std::map<int, long>> others;
+    for (unsigned i = 0; i < use; ++i) {
+        auto & c = pcs[i];
+        long weight = c.anchors == 3 ? 1 : 2;
+        if (c.anchors & 1) {
+            g_of[c.x] += weight;
+            if (c.y != -1)
+                others[c.x][c.y] += weight;
+        }
+        if (c.anchors & 2) {
+            g_of[c.y] += weight;
+            others[c.y][c.x] += weight;
+        }
+    }
+
+    // a domain clause: given the images of y's pattern neighbours among `placed`, y goes to the
+    // intersection of their neighbourhoods, less the placed images. assumed: the literals ~x_v_img
+    // written into the clause (all of placed). Returns the clause's line and the set.
+    auto domain_clause = [&](int y, const std::vector<std::pair<int, int>> & placed) -> std::pair<long, SVOBitset> {
+        SVOBitset inter(data.n_t, 0);
+        bool first = true;
+        std::vector<std::pair<std::string, long>> terms;
+        for (auto & [v, img] : placed)
+            if (data.pat[v].test(y)) {
+                terms.emplace_back(adj(v, img, y), 1);
+                if (first)
+                    inter = data.tgt[img];
+                else
+                    inter &= data.tgt[img];
+                first = false;
+            }
+        if (first)
+            throw ProofError{"Oops, there's a bug: graphlet extra with no placed neighbour"};
+        if (terms.size() > 1)
+            terms.emplace_back(_proof->at_most_one_value_label(y), long(terms.size()) - 1);
+        for (auto & [v, img] : placed)
+            if (inter.test(img)) {
+                terms.emplace_back(_proof->injectivity_label(img), 1);
+                inter.reset(img);
+            }
+        auto sum = graphlet_pol(terms);
+        std::string line = "ia";
+        for (auto & [v, img] : placed)
+            line += lit(true, v, img);
+        for (auto w : inter)
+            line += lit(false, y, int(w));
+        line += " >= 1 : " + std::to_string(sum) + " ;";
+        return {_proof->emit_proof_line(line), inter};
+    };
+
+    std::vector<std::pair<int, int>> pq_placed{{p, t}, {q, u}};
+    std::vector<std::pair<std::string, long>> outer_terms;
+    std::map<int, long> outer_m;
+    long outer_g = 0;
+    for (auto & [x, gx] : g_of) {
+        auto [cx, zs] = domain_clause(x, pq_placed);
+        std::vector<long> cancels;
+        if (k == 4) {
+            auto & ys = others.at(x);
+            long gsum = 0;
+            for (auto & [y, my] : ys)
+                gsum += my;
+            for (auto z : SVOBitset{zs}) {
+                // the inner pigeonhole, if it works here
+                std::vector<std::pair<int, int>> placed{{p, t}, {q, u}, {x, int(z)}};
+                std::map<int, long> inner_m;
+                for (auto & [y, my] : ys) {
+                    SVOBitset d(data.n_t, 0);
+                    bool first = true;
+                    for (auto & [v, img] : placed)
+                        if (data.pat[v].test(y)) {
+                            if (first)
+                                d = data.tgt[img];
+                            else
+                                d &= data.tgt[img];
+                            first = false;
+                        }
+                    for (auto & [v, img] : placed)
+                        d.reset(img);
+                    for (auto w : d)
+                        inner_m[int(w)] = std::max(inner_m[int(w)], my);
+                }
+                long msum = 0;
+                for (auto & [w, mw] : inner_m)
+                    msum += mw;
+                if (gsum <= msum)
+                    continue;
+                std::vector<std::pair<std::string, long>> inner_terms;
+                for (auto & [y, my] : ys)
+                    inner_terms.emplace_back(std::to_string(domain_clause(y, placed).first), my);
+                for (auto & [w, mw] : inner_m)
+                    inner_terms.emplace_back(_proof->injectivity_label(w), mw);
+                auto sum = graphlet_pol(inner_terms);
+                cancels.push_back(_proof->emit_proof_line("ia" + lit(true, p, t) + lit(true, q, u) + lit(true, x, int(z)) +
+                    " >= 1 : " + std::to_string(sum) + " ;"));
+                zs.reset(z);
+            }
+        }
+        if (! cancels.empty()) {
+            std::vector<std::pair<std::string, long>> terms{{std::to_string(cx), 1}};
+            for (auto c : cancels)
+                terms.emplace_back(std::to_string(c), 1);
+            auto sum = graphlet_pol(terms);
+            std::string line = "ia" + lit(true, p, t) + lit(true, q, u);
+            for (auto z : zs)
+                line += lit(false, x, int(z));
+            cx = _proof->emit_proof_line(line + " >= 1 : " + std::to_string(sum) + " ;");
+        }
+        outer_terms.emplace_back(std::to_string(cx), gx);
+        outer_g += gx;
+        for (auto z : zs)
+            outer_m[int(z)] = std::max(outer_m[int(z)], gx);
+    }
+    long msum = 0;
+    for (auto & [z, mz] : outer_m) {
+        outer_terms.emplace_back(_proof->injectivity_label(z), mz);
+        msum += mz;
+    }
+    if (outer_g <= msum)
+        throw ProofError{"Oops, there's a bug: graphlet outer pigeonhole does not close"};
+    auto sum = graphlet_pol(outer_terms);
+    return _proof->emit_proof_line("ia" + lit(true, p, t) + lit(true, q, u) + " >= 1 : " + std::to_string(sum) + " ;");
+}
+
+auto HomomorphismProofs::emit_graphlet_row(const shared_ptr<GraphletProofData> & data, int g, int p, int q, int t) -> void
+{
+    auto lit = [&](bool neg, int v, int w) { return std::string{neg ? " 1 ~x" : " 1 x"} + _proof->variable_name(v, w); };
+    auto adj = [&](int v, int img, int y) { return _adjacency.labels.at(std::tuple<long, long, long, long>{0, v, y, img}); };
+
+    std::string tidied_up = "1 ~x" + _proof->variable_name(p, t);
+    for (auto u : data->tgt_row[t])
+        tidied_up += lit(false, q, int(u));
+    tidied_up += " >= 1 :";
+    if (auto cached = _proof->cached_proof_line(tidied_up)) {
+        _adjacency.labels.emplace(std::tuple<long, long, long, long>{g, p, q, t}, *cached);
+        return;
+    }
+
+    _proof->emit_proof_directive("% adjacency " + _pattern_names[p] + " maps to " + _target_names[t] + " in graphlet graph " +
+        std::to_string(g) + " so " + _pattern_names[q] + " maps to one of...");
+    int scratch = _proof->active_level() + 1;
+    _proof->emit_proof_directive("setlvl " + std::to_string(scratch) + ";");
+
+    // q's region around t: p -> t confines a b to the union of the neighbourhoods of `from`, and
+    // so b's neighbour c to the union of theirs
+    auto hop = [&](const std::string & clause, const SVOBitset & from, int b, int c) -> std::pair<std::string, SVOBitset> {
+        std::vector<std::pair<std::string, long>> terms{{clause, 1}};
+        SVOBitset to(data->n_t, 0);
+        for (auto w : from) {
+            terms.emplace_back(adj(b, int(w), c), 1);
+            to |= data->tgt[w];
+        }
+        auto sum = graphlet_pol(terms);
+        std::string line = "ia" + lit(true, p, t);
+        for (auto w : to)
+            line += lit(false, c, int(w));
+        return {std::to_string(_proof->emit_proof_line(line + " >= 1 : " + std::to_string(sum) + " ;")), to};
+    };
+
+    std::string region_clause;
+    SVOBitset region(data->n_t, 0);
+    auto common = data->pat[p];
+    common &= data->pat[q];
+    if (data->pat[p].test(q)) {
+        region_clause = adj(p, t, q);
+        region = data->tgt[t];
+    }
+    else if (common.any()) {
+        int b = int(*common.begin());
+        std::tie(region_clause, region) = hop(adj(p, t, b), data->tgt[t], b, q);
+    }
+    else {
+        int a = -1, b = -1;
+        for (auto aa : data->pat[p]) {
+            auto bs = data->pat[aa];
+            bs &= data->pat[q];
+            if (bs.any()) {
+                a = int(aa), b = int(*bs.begin());
+                break;
+            }
+        }
+        if (a == -1)
+            throw ProofError{"Oops, there's a bug: graphlet pair more than three apart"};
+        auto [c2, r2] = hop(adj(p, t, a), data->tgt[t], a, b);
+        std::tie(region_clause, region) = hop(c2, r2, b, q);
+    }
+
+    std::vector<std::pair<std::string, long>> terms{{region_clause, 1}};
+    for (auto u : region) {
+        if (int(u) == t)
+            terms.emplace_back(_proof->injectivity_label(t), 1);
+        else if (! data->tgt_row[t].test(u))
+            terms.emplace_back(std::to_string(graphlet_lemma(*data, p, q, t, int(u))), 1);
+    }
+    auto sum = graphlet_pol(terms);
+
+    _proof->emit_proof_directive("setlvl 0;");
+    std::string adj_label = "@g" + std::to_string(g) + "adj" + _pattern_names[p] + "_" + _target_names[t] + "_" + _pattern_names[q];
+    _proof->emit_proof_line(adj_label + " ia " + tidied_up + " " + std::to_string(sum) + " ;");
+    _adjacency.labels.emplace(std::tuple<long, long, long, long>{g, p, q, t}, adj_label);
+    _proof->cache_proof_line(tidied_up, adj_label);
+    _proof->wipe_level(scratch);
 }

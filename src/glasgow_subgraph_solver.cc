@@ -112,6 +112,7 @@ auto main(int argc, char * argv[]) -> int
             ("verbose-proofs", "Write lots of comments to the proof, for tracing");
 
         vector<string> shapes;
+        vector<string> graphlet_graphs;
         vector<int> shape_counts, shape_injectives;
         options.add_options("Hidden") //
             ("enumerate", "Alias for --count-solutions (backwards compatibility)") //
@@ -130,6 +131,9 @@ auto main(int argc, char * argv[]) -> int
             ("shape", "Specify an extra shape graph, as a CSV file with one vertex labelled from and one labelled to, and any other labels on the rest (slow, experimental, injective only)", cxxopts::value<std::vector<std::string>>(shapes)) //
             ("shape-count", "Specify how many times the shape must occur", cxxopts::value<std::vector<int>>(shape_counts)) //
             ("shape-injective", "Specify whether the shape must occur injectively", cxxopts::value<std::vector<int>>(shape_injectives)) //
+            ("graphlets", "Pick at most one graphlet supplemental graph by sampling, if one looks cheap and useful (experimental, injective undirected only)") //
+            ("graphlet-graph", "Add a graphlet supplemental graph, such as paw_E_c2 (experimental, injective undirected only)", cxxopts::value<std::vector<std::string>>(graphlet_graphs)) //
+            ("graphlet-samples", "With --graphlets, sample this many pattern and target vertices (default 64)", cxxopts::value<unsigned>()) //
             ("no-proof-supplemental-subsumption", "Emit every supplemental adjacency proof constraint, including ones subsumed by a stronger one (disables a proof-size optimisation; for proof-trimming analysis)") //
             ("staged-first-round-backtracks", "Staged solving: backtrack budget for the first cheap search round before supplemental graphs are built", cxxopts::value<unsigned long long>()) //
             ("record-filter-activations", "Report how much each filter actually removed, in the extra stats (slows down propagation)");
@@ -283,6 +287,11 @@ auto main(int argc, char * argv[]) -> int
         params.record_filter_activations = options_vars.count("record-filter-activations");
         params.clique_size_constraints = options_vars.count("cliques");
         params.clique_size_constraints_on_supplementals = options_vars.count("cliques-on-supplementals");
+
+        params.graphlet_graphs = graphlet_graphs;
+        params.graphlets = options_vars.count("graphlets");
+        if (options_vars.count("graphlet-samples"))
+            params.graphlet_samples = options_vars["graphlet-samples"].as<unsigned>();
 
         if (options_vars.count("shape")) {
             for (decltype(shapes.size()) s = 0; s != shapes.size(); ++s) {

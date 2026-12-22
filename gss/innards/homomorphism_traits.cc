@@ -39,6 +39,11 @@ auto gss::innards::supports_extra_shapes(const HomomorphismParams & params) -> b
     return (! params.no_supplementals) && (params.injectivity == Injectivity::Injective);
 }
 
+auto gss::innards::supports_graphlet_graphs(const HomomorphismParams & params, bool directed) -> bool
+{
+    return (! params.no_supplementals) && (params.injectivity == Injectivity::Injective) && (! directed);
+}
+
 auto gss::innards::might_have_watches(const HomomorphismParams & params) -> bool
 {
     // Watches (the nogood store) are only worth maintaining if the search can restart --

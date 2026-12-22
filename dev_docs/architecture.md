@@ -60,7 +60,7 @@ homomorphism variants are all configurations of it.
 
 - **`HomomorphismModel`** (`innards/homomorphism_model.{hh,cc}`) turns the two `InputGraph`s plus the
   `HomomorphismParams` into the internal constraint model: it re-encodes the graphs as bitset
-  adjacency, owns the *supplemental graphs* (exact-path / distance-3 / k4 / extra shapes) used for
+  adjacency, owns the *supplemental graphs* (exact-path / distance-3 / k4 / extra shapes / graphlets) used for
   stronger filtering, precomputes degrees and neighbourhood-degree sequences, and seeds the initial
   variable domains. `prepare()` drives this; the graph construction itself is free functions in
   `innards/supplemental_graphs.{hh,cc}` writing into the `ProcessedGraphsData`

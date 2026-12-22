@@ -10,16 +10,21 @@
 #include <gss/innards/supplemental_graphs.hh>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <chrono>
 #include <functional>
 #include <iterator>
 #include <limits>
 #include <list>
 #include <map>
+#include <numeric>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -50,6 +55,551 @@ using std::chrono::steady_clock;
 
 namespace
 {
+    // Graphlet supplemental graphs (see dev_docs/graphlet-supplementals.md). A copy of a connected
+    // graphlet on 3 or 4 vertices, taken as a set of edges, relates the two vertices at each pair of its
+    // positions, as E if the positions are adjacent in the graphlet and N if not. The graph
+    // graphlet_<type>_<kind>_c<C> relates two distinct vertices related as <kind> by at least C copies
+    // of <type>. An injective homomorphism maps distinct copies to distinct copies and keeps each
+    // pair's kind, so the graph is preserved by injective homomorphisms, induced or not. Copies are
+    // edge subsets, so automorphisms do not matter: pattern and target count them the same way. Loops
+    // play no part: copies are made of loop-free edges, which an injective homomorphism maps to
+    // loop-free edges.
+    //
+    // HomomorphismParams::graphlet_graphs adds named graphs. HomomorphismParams::graphlets instead
+    // picks at most one by sampling (see select).
+    namespace graphlets
+    {
+        // types: index, name, order, sorted degree sequence (which identifies a connected graph on
+        // at most four vertices)
+        struct Type
+        {
+            const char * name;
+            int k;
+            std::array<int, 4> degrees;
+        };
+        constexpr std::array<Type, 8> types{{{"path3", 3, {1, 1, 2, 0}}, {"triangle", 3, {2, 2, 2, 0}},
+            {"star4", 4, {1, 1, 1, 3}}, {"path4", 4, {1, 1, 2, 2}}, {"paw", 4, {1, 2, 2, 3}},
+            {"cycle4", 4, {2, 2, 2, 2}}, {"diamond", 4, {2, 2, 3, 3}}, {"K4", 4, {3, 3, 3, 3}}}};
+
+        // a relation is 2 * type + (0 for E, 1 for N)
+        constexpr int number_of_relations = 16;
+        constexpr std::array<unsigned, 5> thresholds{1, 2, 3, 4, 8};
+
+        // degrees of a vertex in every candidate (relation, threshold index) graph
+        using Degrees = std::array<std::array<unsigned, thresholds.size()>, number_of_relations>;
+
+        auto relation_name(int r, unsigned c) -> std::string
+        {
+            return std::string{"graphlet_"} + types[r / 2].name + (r % 2 ? "_N_c" : "_E_c") + std::to_string(c);
+        }
+
+        // sorts the first k <= 4 entries (by hand: std::sort(begin, begin + k) draws a spurious
+        // -Warray-bounds from GCC, which cannot see that k <= 4)
+        auto sort_first(std::array<int, 4> & a, int k) -> void
+        {
+            for (int i = 1; i < k; ++i)
+                for (int j = i; j > 0 && a[j - 1] > a[j]; --j)
+                    std::swap(a[j - 1], a[j]);
+        }
+
+        // pairs of positions among the first k, with pairs (0, j) first
+        struct PositionPairs
+        {
+            std::vector<std::pair<int, int>> pairs;
+            explicit PositionPairs(int k)
+            {
+                for (int i = 0; i < k; ++i)
+                    for (int j = i + 1; j < k; ++j)
+                        pairs.emplace_back(i, j);
+            }
+        };
+
+        // by order k, induced edge mask over PositionPairs(k) and pair e: for each relation, the
+        // number of copies of its type among those k vertices that relate pair e with its kind
+        struct Table
+        {
+            std::array<std::vector<std::vector<std::array<unsigned char, number_of_relations>>>, 5> counts;
+
+            Table()
+            {
+                for (int k = 3; k <= 4; ++k) {
+                    auto pr = PositionPairs{k}.pairs;
+                    int E = pr.size();
+                    counts[k].assign(1 << E, std::vector<std::array<unsigned char, number_of_relations>>(E));
+                    for (int sub = 0; sub < (1 << E); ++sub) {
+                        std::array<int, 4> deg{0, 0, 0, 0};
+                        int seen = 1, frontier = 1;
+                        for (int e = 0; e < E; ++e)
+                            if (sub >> e & 1)
+                                ++deg[pr[e].first], ++deg[pr[e].second];
+                        while (frontier) {
+                            int next = 0;
+                            for (int e = 0; e < E; ++e)
+                                if (sub >> e & 1) {
+                                    auto [a, b] = pr[e];
+                                    if ((frontier >> a & 1) && ! (seen >> b & 1))
+                                        next |= 1 << b;
+                                    if ((frontier >> b & 1) && ! (seen >> a & 1))
+                                        next |= 1 << a;
+                                }
+                            seen |= next;
+                            frontier = next;
+                        }
+                        if (seen != (1 << k) - 1)
+                            continue;
+                        sort_first(deg, k);
+                        int type = -1;
+                        for (unsigned t = 0; t < types.size(); ++t)
+                            if (types[t].k == k && std::equal(deg.begin(), deg.begin() + k, types[t].degrees.begin()))
+                                type = t;
+                        if (type == -1)
+                            throw UnsupportedConfiguration{"graphlet table: unknown connected graph"};
+                        // every induced mask containing this edge subset has this copy
+                        for (int m = 0; m < (1 << E); ++m)
+                            if ((m & sub) == sub)
+                                for (int e = 0; e < E; ++e)
+                                    ++counts[k][m][e][2 * type + ((sub >> e & 1) ? 0 : 1)];
+                    }
+                }
+            }
+        };
+
+        auto table() -> const Table &
+        {
+            static const Table t;
+            return t;
+        }
+
+        // Copy counts for pairs, from neighbourhood bitsets. Every connected set of three or four
+        // vertices containing a and b has a third vertex x in N(a) or N(b), and given a, b and x,
+        // the fourth vertex's adjacency to them puts it in one of seven classes, which are counted
+        // either with one popcount each or by walking N(a), N(b) and N(x), whichever is cheaper. A
+        // four-set {a, b, x, y} is met twice if y is in N(a) or N(b) too, and once otherwise, so
+        // those count once and the rest twice, and the total is halved.
+        struct PairCounter
+        {
+            using Word = std::remove_cvref_t<decltype(*std::declval<const SVOBitset &>().words())>;
+            const std::vector<SVOBitset> & rows;
+            unsigned max_graphs, size, W;
+            std::vector<std::vector<int>> adj;
+            std::array<bool, number_of_relations> active{};
+            // weight[r][m3][cl]: m3 the adjacency of (a, b), (a, x), (b, x) as bits 0, 1, 2; cl the
+            // fourth vertex's adjacency to a, b, x as bits 0, 1, 2, or 0 for an order-3 type
+            std::array<std::array<std::array<unsigned, 8>, 8>, number_of_relations> weight{};
+            std::array<unsigned char, 8> needed_classes{}; // by m3, a mask of classes 1..7
+            std::array<bool, 8> any3{}; // by m3, whether an order-3 relation counts
+            std::vector<Word> reach, next;
+            std::vector<int> xs;
+
+            PairCounter(const std::vector<SVOBitset> & r, unsigned mg, unsigned n, const std::array<bool, number_of_relations> & which) :
+                rows(r), max_graphs(mg), size(n), W(n ? r[0].number_of_words() : 0), adj(n), active(which), reach(W), next(W)
+            {
+                for (unsigned v = 0; v < n; ++v)
+                    for (auto w : rows[v * max_graphs + 0])
+                        if (w != v)
+                            adj[v].push_back(w);
+                const auto & tab = table().counts;
+                for (int rel = 0; rel < number_of_relations; ++rel) {
+                    if (! active[rel])
+                        continue;
+                    int k = types[rel / 2].k;
+                    for (int m3 = 0; m3 < 8; ++m3) {
+                        bool ab = m3 & 1, ax = m3 & 2, bx = m3 & 4;
+                        if (k == 3) {
+                            weight[rel][m3][0] = tab[3][int(ab) | (int(ax) << 1) | (int(bx) << 2)][0][rel];
+                            if (weight[rel][m3][0])
+                                any3[m3] = true;
+                        }
+                        else
+                            for (int cl = 1; cl < 8; ++cl) {
+                                bool ya = cl & 1, yb = cl & 2, yx = cl & 4;
+                                // pairs (0,1) (0,2) (0,3) (1,2) (1,3) (2,3)
+                                int m = int(ab) | (int(ax) << 1) | (int(ya) << 2) | (int(bx) << 3) | (int(yb) << 4) | (int(yx) << 5);
+                                weight[rel][m3][cl] = tab[4][m][0][rel] * ((ya || yb) ? 1 : 2);
+                                if (weight[rel][m3][cl])
+                                    needed_classes[m3] |= 1 << cl;
+                            }
+                    }
+                }
+            }
+
+            auto nb(int v) const -> const Word *
+            {
+                return rows[v * max_graphs + 0].words();
+            }
+            auto edge(int a, int b) const -> bool
+            {
+                return rows[a * max_graphs + 0].test(b);
+            }
+
+            // the vertices b > after, other than a, within distance d of a
+            template <typename F_>
+            auto for_each_within(int a, int d, unsigned after, F_ && f) -> void
+            {
+                std::copy(nb(a), nb(a) + W, reach.begin());
+                for (int step = 1; step < d; ++step) {
+                    next = reach;
+                    for (unsigned i = 0; i < W; ++i)
+                        for (Word wd = reach[i]; wd; wd &= wd - 1) {
+                            auto nv = nb(i * 64 + std::countr_zero(wd));
+                            for (unsigned j = 0; j < W; ++j)
+                                next[j] |= nv[j];
+                        }
+                    reach.swap(next);
+                }
+                for (unsigned i = 0; i < W; ++i)
+                    for (Word wd = reach[i]; wd; wd &= wd - 1) {
+                        unsigned b = i * 64 + std::countr_zero(wd);
+                        if (b != unsigned(a) && (after == std::numeric_limits<unsigned>::max() || b > after))
+                            f(b);
+                    }
+            }
+
+            // counts[r] for every active relation r; with stop_at, it may stop counting once the
+            // only active relation's count reaches stop_at, and then counts[r] >= stop_at is all
+            // that is known
+            auto count(int a, int b, std::array<unsigned long long, number_of_relations> & counts,
+                unsigned long long stop_at = std::numeric_limits<unsigned long long>::max()) -> void
+            {
+                int only = -1;
+                for (int rel = 0; rel < number_of_relations; ++rel)
+                    if (active[rel])
+                        only = (only == -1) ? rel : -2;
+                // order-4 sums are doubled until the end
+                unsigned long long stop_raw = stop_at;
+                if (only >= 0 && types[only / 2].k == 4 && stop_at < std::numeric_limits<unsigned long long>::max() / 2)
+                    stop_raw = 2 * stop_at;
+                counts.fill(0);
+                auto na = nb(a), nbb = nb(b);
+                bool ab = edge(a, b);
+                xs.clear();
+                for (unsigned i = 0; i < W; ++i)
+                    for (Word wd = na[i] | nbb[i]; wd; wd &= wd - 1) {
+                        int x = i * 64 + std::countr_zero(wd);
+                        if (x != a && x != b)
+                            xs.push_back(x);
+                    }
+                for (int x : xs) {
+                    bool ax = edge(a, x), bx = edge(b, x);
+                    int m3 = int(ab) | (int(ax) << 1) | (int(bx) << 2);
+                    if (any3[m3]) {
+                        for (int rel = 0; rel < number_of_relations; ++rel)
+                            counts[rel] += weight[rel][m3][0];
+                        if (only >= 0 && types[only / 2].k == 3 && counts[only] >= stop_raw)
+                            break;
+                    }
+                    unsigned need = needed_classes[m3];
+                    if (! need)
+                        continue;
+                    std::array<long long, 8> cls{};
+                    unsigned list_cost = 3 * (adj[a].size() + adj[b].size() + adj[x].size());
+                    unsigned pop_cost = std::popcount(need) * W;
+                    if (list_cost < pop_cost) {
+                        for (int y : adj[a])
+                            if (y != b && y != x)
+                                ++cls[1 | (int(edge(y, b)) << 1) | (int(edge(y, x)) << 2)];
+                        for (int y : adj[b])
+                            if (y != a && y != x && ! edge(y, a))
+                                ++cls[2 | (int(edge(y, x)) << 2)];
+                        for (int y : adj[x])
+                            if (y != a && y != b && ! edge(y, a) && ! edge(y, b))
+                                ++cls[4];
+                    }
+                    else {
+                        auto nx = nb(x);
+                        for (int cl = 1; cl < 8; ++cl) {
+                            if (! (need >> cl & 1))
+                                continue;
+                            long long n = 0;
+                            for (unsigned i = 0; i < W; ++i)
+                                n += std::popcount(Word((cl & 1 ? na[i] : ~na[i]) & (cl & 2 ? nbb[i] : ~nbb[i]) & (cl & 4 ? nx[i] : ~nx[i])));
+                            cls[cl] = n;
+                        }
+                        // a, b and x are not candidates for the fourth vertex
+                        for (int v : {a, b, x}) {
+                            int cl = int(edge(v, a)) | (int(edge(v, b)) << 1) | (int(edge(v, x)) << 2);
+                            if (cl)
+                                --cls[cl];
+                        }
+                    }
+                    for (int rel = 0; rel < number_of_relations; ++rel)
+                        if (active[rel] && types[rel / 2].k == 4)
+                            for (int cl = 1; cl < 8; ++cl)
+                                counts[rel] += cls[cl] * weight[rel][m3][cl];
+                    if (only >= 0 && counts[only] >= stop_raw)
+                        break;
+                }
+                for (int rel = 0; rel < number_of_relations; ++rel)
+                    if (types[rel / 2].k == 4)
+                        counts[rel] /= 2;
+            }
+        };
+
+        // Builds relation r with threshold c into slot idx of the pattern or target rows.
+        auto build(ProcessedGraphsData & graphs, unsigned size, unsigned max_graphs, unsigned idx, int r, unsigned c, bool pattern) -> void
+        {
+            auto & rows = pattern ? graphs.pattern_graph_rows : graphs.target_graph_rows;
+            std::array<bool, number_of_relations> which{};
+            which[r] = true;
+            PairCounter pc{rows, max_graphs, size, which};
+            std::array<unsigned long long, number_of_relations> counts;
+            auto consider = [&](unsigned a, unsigned b) {
+                pc.count(a, b, counts, c);
+                if (counts[r] >= c) {
+                    rows[a * max_graphs + idx].set(b);
+                    rows[b * max_graphs + idx].set(a);
+                }
+            };
+            for (unsigned a = 0; a < size; ++a) {
+                if (0 == r % 2) {
+                    for (int b : pc.adj[a])
+                        if (unsigned(b) > a)
+                            consider(a, b);
+                }
+                else
+                    pc.for_each_within(a, types[r / 2].k - 1, a, [&](unsigned b) { consider(a, b); });
+            }
+        }
+
+        auto sample_of(unsigned size, unsigned samples, unsigned seed) -> std::vector<int>
+        {
+            std::vector<int> sample(size);
+            std::iota(sample.begin(), sample.end(), 0);
+            if (samples < size) {
+                std::mt19937 rng{seed};
+                std::shuffle(sample.begin(), sample.end(), rng);
+                sample.resize(samples);
+            }
+            return sample;
+        }
+
+        // Rough costs, in PairCounter word operations, from vertex degrees: counting one pair
+        // walks N(a) | N(b) and does a list walk or popcounts for each x; per_x_classes is how many
+        // popcounts a pair needs at most (7 for every relation, fewer for one).
+        struct CostModel
+        {
+            const PairCounter & pc;
+            double average_degree;
+
+            auto pair(int a, int b, int per_x_classes) const -> double
+            {
+                double da = pc.adj[a].size(), db = pc.adj[b].size();
+                return pc.W + (da + db) * std::min(3.0 * (da + db + average_degree), double(per_x_classes) * pc.W);
+            }
+
+            // over a vertex's partners: within distance d (d = 1 for E relations)
+            auto vertex(int v, int d, int per_x_classes) -> double
+            {
+                double total = 0;
+                if (d == 1)
+                    for (int b : pc.adj[v])
+                        total += pair(v, b, per_x_classes);
+                else
+                    const_cast<PairCounter &>(pc).for_each_within(v, d, std::numeric_limits<unsigned>::max(),
+                        [&](unsigned b) { total += pair(v, b, per_x_classes); });
+                return total;
+            }
+        };
+
+        // exact-path (common neighbour) counts: degrees of v in path3_N_c for each threshold
+        auto common_neighbour_degrees(const PairCounter & pc, int v, std::vector<unsigned> & cnt, std::vector<int> & touched)
+            -> std::array<unsigned, thresholds.size()>
+        {
+            for (int x : pc.adj[v])
+                for (int y : pc.adj[x])
+                    if (y != v && 0 == cnt[y]++)
+                        touched.push_back(y);
+            std::array<unsigned, thresholds.size()> d{};
+            for (int y : touched) {
+                for (unsigned ci = 0; ci < thresholds.size(); ++ci)
+                    if (cnt[y] >= thresholds[ci])
+                        ++d[ci];
+                cnt[y] = 0;
+            }
+            touched.clear();
+            return d;
+        }
+
+        // A vertex's degree in every candidate graph: the relations in mode (all, or only E), with
+        // path3_N (r = 1) from common neighbours.
+        auto sampled_degrees(PairCounter & pc, int v, bool e_only, std::vector<unsigned> & cnt, std::vector<int> & touched) -> Degrees
+        {
+            Degrees d{};
+            std::array<unsigned long long, number_of_relations> counts;
+            auto add = [&](unsigned b) {
+                pc.count(v, b, counts);
+                for (int rel = 0; rel < number_of_relations; ++rel)
+                    if (pc.active[rel])
+                        for (unsigned ci = 0; ci < thresholds.size(); ++ci)
+                            if (counts[rel] >= thresholds[ci])
+                                ++d[rel][ci];
+            };
+            if (e_only)
+                for (int b : pc.adj[v])
+                    add(b);
+            else
+                pc.for_each_within(v, 3, std::numeric_limits<unsigned>::max(), add);
+            d[1] = common_neighbour_degrees(pc, v, cnt, touched);
+            return d;
+        }
+
+        struct Estimates
+        {
+            double select_all = 0, select_e = 0;
+            std::array<double, 3> build{}; // E, N of order 3, N of order 4: over the whole target
+        };
+
+        // Rough costs of selecting (every relation, or only E) and of building each class of graph,
+        // in PairCounter word operations, from degrees and the sampled vertices' neighbourhoods.
+        auto estimate(const ProcessedGraphsData & graphs, unsigned pattern_size, unsigned target_size, unsigned max_graphs, unsigned samples) -> Estimates
+        {
+            std::array<bool, number_of_relations> none{};
+            auto psample = sample_of(pattern_size, samples, 20261222);
+            auto tsample = sample_of(target_size, samples, 20261221);
+            PairCounter ppc{graphs.pattern_graph_rows, max_graphs, pattern_size, none};
+            PairCounter tpc{graphs.target_graph_rows, max_graphs, target_size, none};
+            auto avg = [](const PairCounter & pc) {
+                double s = 0;
+                for (auto & a : pc.adj)
+                    s += a.size();
+                return pc.adj.empty() ? 0.0 : s / pc.adj.size();
+            };
+            CostModel pcm{ppc, avg(ppc)}, tcm{tpc, avg(tpc)};
+            Estimates e;
+            for (int v : psample) {
+                e.select_all += pcm.vertex(v, 3, 7);
+                e.select_e += pcm.vertex(v, 1, 7);
+            }
+            for (int v : tsample) {
+                e.select_all += tcm.vertex(v, 3, 7);
+                e.select_e += tcm.vertex(v, 1, 7);
+                e.build[0] += tcm.vertex(v, 1, 2) * target_size / tsample.size() / 2;
+                e.build[1] += tcm.vertex(v, 2, 2) * target_size / tsample.size() / 2;
+                e.build[2] += tcm.vertex(v, 3, 2) * target_size / tsample.size() / 2;
+            }
+            return e;
+        }
+
+        // Selection budgets, in the PairCounter word operations of estimate (about 10 ns each when
+        // selecting and 3 ns when building, on the machines they were tuned on): selection counts
+        // every relation if that is estimated to fit in select_budget, else only the E relations if
+        // those fit, else does nothing; candidates whose build is estimated not to fit in
+        // build_budget are not considered; and nothing is built if the best candidate removes fewer
+        // than min_gain of the sampled pattern-target pairs that the degree and exact-path checks
+        // leave.
+        constexpr double select_budget = 3'000'000, build_budget = 1'000'000, min_gain = 0.02;
+
+        struct Selection
+        {
+            int relation = -1;
+            unsigned threshold = 0;
+            std::string outcome; // the graph's name, or why there is none
+            double seconds = 0;
+        };
+
+        // For each candidate (every type, kind and threshold, less the exact-path graphs), counts the
+        // (p, t) pairs among the sampled pattern and target vertices that its degree check removes
+        // and the original and exact-path degree checks do not, and picks the best.
+        auto select(const ProcessedGraphsData & graphs, unsigned pattern_size, unsigned target_size, unsigned max_graphs,
+            unsigned exact_path_graphs, unsigned samples) -> Selection
+        {
+            auto start = steady_clock::now();
+            Selection result;
+            auto finish = [&](std::string outcome) {
+                result.outcome = std::move(outcome);
+                result.seconds = std::chrono::duration<double>(steady_clock::now() - start).count();
+                return result;
+            };
+
+            auto est = estimate(graphs, pattern_size, target_size, max_graphs, samples);
+            bool e_only;
+            if (est.select_all <= select_budget)
+                e_only = false;
+            else if (est.select_e <= select_budget)
+                e_only = true;
+            else
+                return finish("over_budget");
+
+            // every relation but path3_N, which comes from common neighbours, or only the E ones
+            std::array<bool, number_of_relations> which{};
+            for (int rel = 0; rel < number_of_relations; ++rel)
+                which[rel] = e_only ? 0 == rel % 2 : rel != 1;
+
+            auto psample = sample_of(pattern_size, samples, 20261222);
+            auto tsample = sample_of(target_size, samples, 20261221);
+            PairCounter ppc{graphs.pattern_graph_rows, max_graphs, pattern_size, which};
+            PairCounter tpc{graphs.target_graph_rows, max_graphs, target_size, which};
+            std::vector<unsigned> cnt(std::max(pattern_size, target_size), 0);
+            std::vector<int> touched;
+
+            std::vector<Degrees> pd;
+            for (int p : psample)
+                pd.push_back(sampled_degrees(ppc, p, e_only, cnt, touched));
+
+            // path3_N_cC is exact-path graph C
+            auto is_default = [&](int r, unsigned ci) { return r == 1 && thresholds[ci] <= exact_path_graphs; };
+
+            unsigned long long remaining = 0;
+            std::array<std::array<unsigned long long, thresholds.size()>, number_of_relations> extra{};
+            for (int t : tsample) {
+                auto td = sampled_degrees(tpc, t, e_only, cnt, touched);
+                for (unsigned i = 0; i < psample.size(); ++i) {
+                    if (ppc.adj[psample[i]].size() > tpc.adj[t].size())
+                        continue;
+                    bool removed = false;
+                    for (unsigned ci = 0; ci < thresholds.size() && ! removed; ++ci)
+                        if (is_default(1, ci) && pd[i][1][ci] > td[1][ci])
+                            removed = true;
+                    if (removed)
+                        continue;
+                    ++remaining;
+                    for (int r = 0; r < number_of_relations; ++r)
+                        if (r == 1 || which[r])
+                            for (unsigned ci = 0; ci < thresholds.size(); ++ci)
+                                if (pd[i][r][ci] > td[r][ci] && ! is_default(r, ci))
+                                    ++extra[r][ci];
+                }
+            }
+
+            // build costs: E, N of order 3, N of order 4
+            auto build_class = [](int r) { return 0 == r % 2 ? 0 : types[r / 2].k == 3 ? 1
+                                                                                       : 2; };
+            unsigned long long best = 0;
+            for (int r = 0; r < number_of_relations; ++r)
+                for (unsigned ci = 0; ci < thresholds.size(); ++ci)
+                    if (extra[r][ci] > best && est.build[build_class(r)] <= build_budget) {
+                        best = extra[r][ci];
+                        result.relation = r;
+                        result.threshold = thresholds[ci];
+                    }
+            if (result.relation == -1)
+                return finish("none");
+            if (double(best) < min_gain * double(remaining)) {
+                result.relation = -1;
+                return finish("gated");
+            }
+            return finish(relation_name(result.relation, result.threshold));
+        }
+
+        // A name of the form type_kind_cC, as in path4_N_c2, as a relation and threshold.
+        auto parse(const std::string & item) -> std::pair<int, unsigned>
+        {
+            auto bad = [&] { return UnsupportedConfiguration{"Bad graphlet graph '" + item + "': expected type_E_cC or type_N_cC, with type one of "
+                                                                                             "path3, triangle, star4, path4, paw, cycle4, diamond, K4, and C at least 1"}; };
+            auto a = item.find('_'), b = item.rfind('_');
+            if (a == std::string::npos || b == a || item.substr(b + 1, 1) != "c" || item.size() < b + 3)
+                throw bad();
+            auto type = item.substr(0, a), kind = item.substr(a + 1, b - a - 1), count = item.substr(b + 2);
+            int t = -1;
+            for (unsigned i = 0; i < types.size(); ++i)
+                if (type == types[i].name)
+                    t = i;
+            if (t == -1 || (kind != "E" && kind != "N") || ! std::all_of(count.begin(), count.end(), [](char c) { return c >= '0' && c <= '9'; }) || count.size() > 9 || std::stoul(count) == 0)
+                throw bad();
+            return {2 * t + (kind == "N"), unsigned(std::stoul(count))};
+        }
+    }
+
     // One entry of the shape-graph plan: a supplemental graph (or run of graphs) to
     // build, in build order. The plan is the single source of truth for which
     // supplemental graphs the model has -- max_graphs is derived from it (see
@@ -65,12 +615,14 @@ namespace
             Distance2,
             Distance3,
             K4,
-            ExtraShape
+            ExtraShape,
+            Graphlet
         };
 
         Kind kind;
         unsigned slot_count;
         const std::tuple<std::unique_ptr<InputGraph>, bool, int> * extra_shape = nullptr;
+        std::pair<int, unsigned> graphlet{-1, 0}; // relation and threshold, or relation -1 to select one
     };
 
     // Whether supplemental graphs that can do nothing may be dropped. When the degrees must
@@ -136,6 +688,14 @@ namespace
         if (supports_extra_shapes(params))
             for (auto & shape : params.extra_shapes)
                 plan.push_back({ShapeGraphSpec::Kind::ExtraShape, 1, &shape});
+        if (supports_graphlet_graphs(params, directed)) {
+            for (auto & name : params.graphlet_graphs)
+                plan.push_back({ShapeGraphSpec::Kind::Graphlet, 1, nullptr, graphlets::parse(name)});
+            if (params.graphlets)
+                plan.push_back({ShapeGraphSpec::Kind::Graphlet, 1});
+        }
+        else if (! params.graphlet_graphs.empty())
+            throw UnsupportedConfiguration{"Graphlet graphs need an injective (or induced) problem on undirected graphs, with supplemental graphs"};
         return plan;
     }
 
@@ -171,6 +731,9 @@ struct HomomorphismModel::Imp
 
     // How many exact-path graphs are built (see exact_path_graphs_needed).
     unsigned exact_path_graphs = 0;
+
+    // What graphlet selection did, for the extra stats.
+    vector<string> graphlet_stats;
 
     // Whether supplemental graphs that can do nothing may be dropped (see
     // may_drop_useless_supplementals).
@@ -993,6 +1556,11 @@ auto HomomorphismModel::build_supplemental_graphs() -> void
     // derivation skips these, since its (wider) constraint is subsumed by the exact-path one.
     std::set<std::pair<int, int>> exact_path_covered;
 
+    // The graphlet relation and threshold being built, relation -1 for none, and for the proof,
+    // each built graphlet slot's relation and threshold.
+    std::pair<int, unsigned> graphlet_choice{-1, 0};
+    std::map<unsigned, std::pair<int, unsigned>> graphlet_slot_choices;
+
     // Build every supplemental graph the plan registers, in plan order, each into the
     // next free slot(s). The plan also fixes max_graphs, so the bump counters land exactly
     // on max_graphs at the end (checked below). A graph's pattern side is built first: if
@@ -1018,6 +1586,27 @@ auto HomomorphismModel::build_supplemental_graphs() -> void
         case ShapeGraphSpec::Kind::ExtraShape: {
             auto & [shape, injective, count] = *spec.extra_shape;
             build_extra_shape(_imp->graphs, pattern_size, next_pattern_supplemental, max_graphs, _imp->params, *shape, injective, count, true);
+        } break;
+        case ShapeGraphSpec::Kind::Graphlet: {
+            if (_imp->proof && degree_and_nds_are_exact(_imp->params, pattern_size, target_size))
+                // the exact degree rule would need reverse rows, which are not derived for graphlet graphs
+                graphlet_choice = {-1, 0};
+            else if (spec.graphlet.first != -1)
+                graphlet_choice = spec.graphlet;
+            else {
+                auto sel = graphlets::select(_imp->graphs, pattern_size, target_size, max_graphs, _imp->exact_path_graphs, _imp->params.graphlet_samples);
+                _imp->graphlet_stats.push_back("graphlet_selected = " + sel.outcome);
+                _imp->graphlet_stats.push_back("graphlet_select_seconds = " + to_string(sel.seconds));
+                graphlet_choice = {sel.relation, sel.threshold};
+            }
+            if (graphlet_choice.first == -1)
+                _imp->graphs.supplemental_graph_names.push_back("graphlet_none");
+            else {
+                graphlets::build(_imp->graphs, pattern_size, max_graphs, next_pattern_supplemental, graphlet_choice.first, graphlet_choice.second, true);
+                _imp->graphs.supplemental_graph_names.push_back(graphlets::relation_name(graphlet_choice.first, graphlet_choice.second));
+                graphlet_slot_choices[next_pattern_supplemental] = graphlet_choice;
+            }
+            ++next_pattern_supplemental;
         } break;
         }
 
@@ -1045,6 +1634,15 @@ auto HomomorphismModel::build_supplemental_graphs() -> void
         case ShapeGraphSpec::Kind::ExtraShape: {
             auto & [shape, injective, count] = *spec.extra_shape;
             build_extra_shape(_imp->graphs, target_size, next_target_supplemental, max_graphs, _imp->params, *shape, injective, count, false);
+        } break;
+
+        case ShapeGraphSpec::Kind::Graphlet: {
+            if (graphlet_choice.first != -1) {
+                auto t0 = steady_clock::now();
+                graphlets::build(_imp->graphs, target_size, max_graphs, next_target_supplemental, graphlet_choice.first, graphlet_choice.second, false);
+                _imp->graphlet_stats.push_back("graphlet_build_seconds = " + to_string(std::chrono::duration<double>(steady_clock::now() - t0).count()));
+            }
+            ++next_target_supplemental;
         } break;
         }
     }
@@ -1084,6 +1682,10 @@ auto HomomorphismModel::build_supplemental_graphs() -> void
                 break;
             case ShapeGraphSpec::Kind::ExtraShape:
                 _imp->proofs->prove_extra_shape(_imp->graphs, max_graphs, base);
+                break;
+            case ShapeGraphSpec::Kind::Graphlet:
+                if (auto c = graphlet_slot_choices.find(base); c != graphlet_slot_choices.end())
+                    _imp->proofs->prove_graphlet_graph(_imp->graphs, max_graphs, base, c->second.first, c->second.second);
                 break;
             case ShapeGraphSpec::Kind::Distance2:
             case ShapeGraphSpec::Kind::K4:
@@ -1398,6 +2000,8 @@ auto HomomorphismModel::add_extra_stats(list<string> & x) const -> void
         if (g > _imp->exact_path_graphs)
             dropped.push_back(name);
     x.emplace_back(join("supplemental_graphs_dropped =", dropped));
+    for (auto & g : _imp->graphlet_stats)
+        x.emplace_back(g);
 
     if (_imp->params.record_filter_activations)
         _imp->filter_activations.add_initial_stats(x);

@@ -51,6 +51,8 @@ apart matters:
 | `--sample-solutions` with `--solution-limit` | …needs every solution to be counted… |
 | `--sample-solutions` with `--decomposition` | Sampling solutions cannot be used with decomposition |
 | `--sample-seed` without `--sample-solutions` | `--sample-seed needs --sample-solutions` |
+| `--graphlet-graph` without full injectivity, on a directed graph (either one), or with `--no-supplementals` | Graphlet graphs need an injective (or induced) problem on undirected graphs, with supplemental graphs |
+| a `--graphlet-graph` name that is not of the form `type_E_cC` or `type_N_cC` | Bad graphlet graph … |
 | a vertex that does not exist in `--assume`, `--branch-first-on`, `--branch-assigning-first`, or a less-constraint | No vertex named … |
 
 ## What is silently disabled
@@ -65,6 +67,7 @@ place to look. `has_loops` means *either* graph has a self-loop.
 | distance-3 graph (`--distance3`) | supplementals on, fully injective | |
 | k4 graph (`--k4`) | supplementals on, not non-injective, not (locally injective and loops), **neither graph directed** | #97 |
 | extra shape graphs (`--shape`) | supplementals on, fully injective | #99 |
+| graphlet graph (`--graphlets`) | supplementals on, fully injective, **neither graph directed**; under proof logging, not degree and NDS *exactly* | graphlet-supplementals.md |
 | degree and NDS | not non-injective, not (locally injective and loops) | #58 |
 | degree and NDS *exactly* | induced, equal sizes, fully injective | a bijection is forced only then; proved by running the degree and NDS arguments on the inverse mapping (#122) |
 | whole-instance degree sequence | fully injective | |
