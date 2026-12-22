@@ -3,6 +3,7 @@
 
 #include <gss/homomorphism.hh>
 #include <gss/innards/filter_activations.hh>
+#include <gss/innards/homomorphism_assignments.hh>
 #include <gss/innards/homomorphism_domain.hh>
 #include <gss/innards/homomorphism_model.hh>
 #include <gss/innards/homomorphism_traits.hh>
@@ -28,22 +29,6 @@ namespace gss::innards
         SplitTooLarge
     };
 
-    struct HomomorphismAssignment
-    {
-        unsigned pattern_vertex;
-        unsigned target_vertex;
-
-        auto operator==(const HomomorphismAssignment & other) const -> bool
-        {
-            return pattern_vertex == other.pattern_vertex && target_vertex == other.target_vertex;
-        }
-
-        auto operator!=(const HomomorphismAssignment & other) const -> bool
-        {
-            return ! (*this == other);
-        }
-    };
-
     template <typename EntryType_>
     struct HomomorphismAssignmentWatchTable
     {
@@ -53,27 +38,6 @@ namespace gss::innards
         EntryType_ & operator[](HomomorphismAssignment x)
         {
             return data[target_size * x.pattern_vertex + x.target_vertex];
-        }
-    };
-
-    struct HomomorphismAssignmentInformation
-    {
-        HomomorphismAssignment assignment;
-        bool is_decision;
-        int discrepancy_count;
-        int choice_count;
-    };
-
-    struct HomomorphismAssignments
-    {
-        std::vector<HomomorphismAssignmentInformation> values;
-
-        bool contains(const HomomorphismAssignment & assignment) const
-        {
-            // this should not be a linear scan...
-            return values.end() != find_if(values.begin(), values.end(), [&](const auto & a) {
-                return a.assignment == assignment;
-            });
         }
     };
 

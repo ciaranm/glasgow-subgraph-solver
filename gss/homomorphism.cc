@@ -128,8 +128,7 @@ namespace
             }
 
             // assignments
-            HomomorphismAssignments assignments;
-            assignments.values.reserve(model.pattern_size);
+            HomomorphismAssignments assignments{model.pattern_size};
 
             // start search timer
             auto search_start_time = steady_clock::now();
@@ -235,7 +234,7 @@ namespace
                         // the search derived that everything else lies in
                         if (split_proof && ! searcher.statement_entries().empty()) {
                             vector<pair<int, int>> fixed;
-                            for (auto & a : assignments.values)
+                            for (auto & a : assignments)
                                 fixed.emplace_back(a.assignment.pattern_vertex, a.assignment.target_vertex);
                             auto below = searcher.statement_entries().front().second;
                             // (with nothing below, what was fixed is the whole solution,
@@ -276,7 +275,7 @@ namespace
                             // the supplementals.
                             for (auto & d : domains)
                                 d.fixed = false;
-                            assignments.values.clear();
+                            assignments.clear();
                             staging = false;
                             searcher.set_splitting(true);
                             active_schedule = params.restarts_schedule.get();
@@ -421,8 +420,8 @@ namespace
 
                 Domains domains = common_domains;
 
-                HomomorphismAssignments thread_assignments;
-                thread_assignments.values.reserve(model.pattern_size);
+                // each thread has its own trail
+                HomomorphismAssignments thread_assignments{model.pattern_size};
 
                 // each thread needs its own restarts schedule
                 unique_ptr<RestartsSchedule> thread_restarts_schedule;
