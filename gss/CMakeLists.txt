@@ -66,6 +66,10 @@ add_executable(homomorphism_test homomorphism_test.cc)
 target_link_libraries(homomorphism_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
 add_test(NAME homomorphism_test COMMAND $<TARGET_FILE:homomorphism_test>)
 
+add_executable(proof_test proof_test.cc)
+target_link_libraries(proof_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
+add_test(NAME proof_test COMMAND $<TARGET_FILE:proof_test>)
+
 add_executable(restarts_test restarts_test.cc)
 target_link_libraries(restarts_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
 add_test(NAME restarts_test COMMAND $<TARGET_FILE:restarts_test>)
