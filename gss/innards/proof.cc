@@ -49,6 +49,11 @@ namespace
         return is_veripb_variable_start(c) || (c >= '0' && c <= '9') ||
             c == '^' || c == '[' || c == ']' || c == '{' || c == '}' || c == '-';
     }
+
+    auto invalid_veripb_name_error(const string & full, const string & context) -> string
+    {
+        return "proof logging needs vertex names that are valid VeriPB variable names; '" + full + "' (used by " + context + ") is not a valid VeriPB variable name";
+    }
 }
 
 ProofError::ProofError(const string & m) noexcept :
@@ -115,24 +120,37 @@ struct Proof::Imp
     // never do that: a second definition is a bug, and throws.
     set<string> labels;
 
-    // Every VeriPB variable name emitted so far, with the variable it was created for.
-    // VeriPB variable names are global, so a repeat or an invalid name would silently
-    // change the model instead of being rejected.
+    // Full VeriPB names are global. Map each to the identity of the variable that first
+    // claimed it: re-registering the same identity is a harmless no-op, while a different
+    // identity with the same name would silently merge two variables.
+    map<string, string> variable_name_keys;
+    map<string, string> variable_name_by_key;
     map<string, string> variable_name_contexts;
 
-    auto add_variable_name(const string & name, const string & context) -> void
+    auto add_variable_name(const string & name, const string & key, const string & context) -> void
     {
         // Mappings store the name without VeriPB's leading 'x'; the full variable is 'x'
-        // + name, and that is what must be a valid, unique VeriPB identifier.
+        // + name, and that is what must be a valid, unique VeriPB identifier. The
+        // first-character and length checks are invariant guards: every caller currently
+        // passes a name that gets the 'x' prefix, but they keep the check correct if that
+        // prefix ever changes, and the length check mirrors VeriPB's two-character minimum.
         auto full = "x" + name;
         if (full.size() < 2 || ! is_veripb_variable_start(full[0]))
-            throw ProofError{"proof logging needs vertex names that are valid VeriPB variable names; '" + full + "' (used by " + context + ") is not a valid VeriPB variable name"};
+            throw ProofError{invalid_veripb_name_error(full, context)};
         for (char c : full)
             if (! is_veripb_identifier_symbol(c))
-                throw ProofError{"proof logging needs vertex names that are valid VeriPB variable names; '" + full + "' (used by " + context + ") is not a valid VeriPB variable name"};
-        auto it = variable_name_contexts.find(full);
-        if (it != variable_name_contexts.end())
-            throw ProofError{"proof logging would use the same VeriPB variable name for two different variables: '" + full + "' (" + it->second + ") and (" + context + ")"};
+                throw ProofError{invalid_veripb_name_error(full, context)};
+        auto key_it = variable_name_keys.find(full);
+        if (key_it != variable_name_keys.end()) {
+            if (key_it->second == key)
+                return; // same variable re-registered; the old emplace was a no-op
+            throw ProofError{"proof logging would use the same VeriPB variable name for two different variables: '" + full + "' (" + variable_name_contexts.at(full) + ") and (" + context + ")"};
+        }
+        auto key_owner = variable_name_by_key.find(key);
+        if (key_owner != variable_name_by_key.end())
+            throw ProofError{"proof logging would reuse the same VeriPB variable identity '" + key + "' for a different name: '" + key_owner->second + "' and '" + full + "'"};
+        variable_name_keys.emplace(full, key);
+        variable_name_by_key.emplace(key, full);
         variable_name_contexts.emplace(full, context);
     }
 
@@ -169,6 +187,7 @@ auto Proof::create_cp_variable(int pattern_vertex, int target_size,
         auto t_name = target_name(i);
         auto name = p_name + "_" + t_name;
         _imp->add_variable_name(name,
+            "cp (" + to_string(pattern_vertex) + ", " + to_string(i) + ")",
             "pattern vertex " + to_string(pattern_vertex) + " -> target " + to_string(i) +
                 " (pattern name '" + p_name + "', target name '" + t_name + "')");
         _imp->variable_mappings.emplace(pair{pattern_vertex, i}, name);
@@ -592,7 +611,7 @@ auto Proof::create_binary_variable(int vertex,
     const function<auto(int)->string> & name) -> void
 {
     auto n = name(vertex);
-    _imp->add_variable_name(n, "binary variable for vertex " + to_string(vertex));
+    _imp->add_variable_name(n, "binary (" + to_string(vertex) + ")", "binary variable for vertex " + to_string(vertex));
     _imp->binary_variable_mappings.emplace(vertex, n);
 }
 
@@ -1009,7 +1028,7 @@ auto Proof::create_connected_constraints(int p, int t, const function<auto(int, 
     for (int v = 0; v < p; ++v)
         for (int w = 0; w < v; ++w) {
             string n = "conn1_" + to_string(v) + "_" + to_string(w);
-            _imp->add_variable_name(n, "connected variable (1, " + to_string(v) + ", " + to_string(w) + ")");
+            _imp->add_variable_name(n, "connected (1, " + to_string(v) + ", " + to_string(w) + ")", "connected variable (1, " + to_string(v) + ", " + to_string(w) + ")");
             _imp->connected_variable_mappings.emplace(tuple{1, v, w}, n);
             if (! adj(v, w)) {
                 // v not adjacent to w, so the walk does not exist
@@ -1035,7 +1054,7 @@ auto Proof::create_connected_constraints(int p, int t, const function<auto(int, 
         for (int v = 0; v < p; ++v)
             for (int w = 0; w < v; ++w) {
                 string n = "conn" + to_string(k) + "_" + to_string(v) + "_" + to_string(w);
-                _imp->add_variable_name(n, "connected variable (" + to_string(k) + ", " + to_string(v) + ", " + to_string(w) + ")");
+                _imp->add_variable_name(n, "connected (" + to_string(k) + ", " + to_string(v) + ", " + to_string(w) + ")", "connected variable (" + to_string(k) + ", " + to_string(v) + ", " + to_string(w) + ")");
                 _imp->connected_variable_mappings.emplace(tuple{k, v, w}, n);
 
                 vector<string> ors;
@@ -1043,7 +1062,7 @@ auto Proof::create_connected_constraints(int p, int t, const function<auto(int, 
                     if (v != w && v != u && u != w) {
                         string m = "conn" + to_string(k) + "_" + to_string(v) + "_" + to_string(w) + "_via_" + to_string(u);
                         ors.push_back(m);
-                        _imp->add_variable_name(m, "connected auxiliary variable (" + to_string(k) + ", " + to_string(v) + ", " + to_string(w) + ", " + to_string(u) + ")");
+                        _imp->add_variable_name(m, "connected auxiliary (" + to_string(k) + ", " + to_string(v) + ", " + to_string(w) + ", " + to_string(u) + ")", "connected auxiliary variable (" + to_string(k) + ", " + to_string(v) + ", " + to_string(w) + ", " + to_string(u) + ")");
                         _imp->connected_variable_mappings_aux.emplace(tuple{k, v, w, u}, m);
                         // either the first half walk exists, or the via term is false
                         _imp->model_stream << "1 x" << _imp->connected_variable_mappings[tuple{k / 2, max(u, v), min(u, v)}]
@@ -1133,7 +1152,7 @@ auto Proof::create_clique_encoding_for_hom(const vector<string> & variable_names
 {
     _imp->clique_encoding = true;
     for (unsigned i = 0; i < variable_names.size(); ++i) {
-        _imp->add_variable_name(variable_names[i], "clique encoding variable " + to_string(i));
+        _imp->add_variable_name(variable_names[i], "clique (" + to_string(i) + ")", "clique encoding variable " + to_string(i));
         _imp->binary_variable_mappings.emplace(i, variable_names[i]);
     }
     _imp->objective_line = objective_line;
