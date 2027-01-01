@@ -28,33 +28,82 @@ using std::tuple;
 using std::unique_lock;
 using std::vector;
 
+namespace
+{
+    // For checking permutations against a graph, quickly if they move few vertices.
+    class AutomorphismChecker
+    {
+    private:
+        // For each vertex, what it is, including any loop, and for each other vertex that it has
+        // an edge to or from, what the edges are. Each is a number that stands for the labels.
+        vector<int> _vertices;
+        vector<vector<pair<unsigned, int>>> _neighbours;
+        vector<int> _expected;
+        vector<bool> _hit;
+
+    public:
+        explicit AutomorphismChecker(const InputGraph & graph) :
+            _vertices(graph.size()),
+            _neighbours(graph.size()),
+            _expected(graph.size(), -1),
+            _hit(graph.size())
+        {
+            using Direction = optional<string>;
+            vector<Direction> loops(graph.size());
+            map<pair<unsigned, unsigned>, pair<Direction, Direction>> joins;
+            graph.for_each_edge([&](int a, int b, string_view label) {
+                if (a == b)
+                    loops[a] = string{label};
+                else {
+                    joins[{a, b}].first = string{label};
+                    joins[{b, a}].second = string{label};
+                }
+            });
+
+            map<pair<string, Direction>, int> vertex_kinds;
+            for (unsigned v = 0; v < _vertices.size(); ++v)
+                _vertices[v] = vertex_kinds.try_emplace(pair{string{graph.vertex_label(int(v))}, loops[v]}, int(vertex_kinds.size())).first->second;
+            map<pair<Direction, Direction>, int> join_kinds;
+            for (auto & [ends, join] : joins)
+                _neighbours[ends.first].emplace_back(ends.second, join_kinds.try_emplace(join, int(join_kinds.size())).first->second);
+        }
+
+        auto check(const Permutation & p) -> bool
+        {
+            if (p.size() != _vertices.size())
+                return false;
+            _hit.assign(p.size(), false);
+            for (auto i : p) {
+                if (i >= p.size() || _hit[i])
+                    return false;
+                _hit[i] = true;
+            }
+
+            // What a vertex that moves is joined to has to be what its image is joined to. That
+            // covers every pair with an end that moves, and the other pairs stay where they are.
+            for (unsigned v = 0; v < p.size(); ++v) {
+                if (p[v] == v)
+                    continue;
+                auto & from = _neighbours[v];
+                auto & to = _neighbours[p[v]];
+                if (_vertices[v] != _vertices[p[v]] || from.size() != to.size())
+                    return false;
+                for (auto & [w, kind] : to)
+                    _expected[w] = kind;
+                bool same = std::all_of(from.begin(), from.end(), [&](const auto & n) { return _expected[p[n.first]] == n.second; });
+                for (auto & n : to)
+                    _expected[n.first] = -1;
+                if (! same)
+                    return false;
+            }
+            return true;
+        }
+    };
+}
+
 auto gss::innards::is_automorphism(const InputGraph & graph, const Permutation & permutation) -> bool
 {
-    auto size = unsigned(graph.size());
-    if (permutation.size() != size)
-        return false;
-
-    vector<bool> hit(size, false);
-    for (auto p : permutation) {
-        if (p >= size || hit[p])
-            return false;
-        hit[p] = true;
-    }
-
-    for (unsigned v = 0; v < size; ++v)
-        if (graph.vertex_label(int(v)) != graph.vertex_label(int(permutation[v])))
-            return false;
-
-    // Different edges have different images, so if each edge's image is an edge, then every edge
-    // is an image, and so non-edges go to non-edges.
-    bool result = true;
-    graph.for_each_edge([&](int a, int b, string_view label) {
-        if (result) {
-            auto pa = int(permutation[a]), pb = int(permutation[b]);
-            result = graph.adjacent(pa, pb) && graph.edge_label(pa, pb) == label;
-        }
-    });
-    return result;
+    return AutomorphismChecker{graph}.check(permutation);
 }
 
 auto gss::innards::automorphism_generators(const InputGraph & graph) -> vector<Permutation>
@@ -139,9 +188,10 @@ auto gss::innards::automorphism_generators(const InputGraph & graph) -> vector<P
         encoded.add_edge(std::min(a, b), std::max(a, b));
 
     // Nothing depends on dejavu being right, only on how much it finds.
+    AutomorphismChecker checker{graph};
     dejavu_hook hook = [&](int, const int * p, int, const int *) {
         Permutation generator(p, p + size);
-        if (is_automorphism(graph, generator))
+        if (checker.check(generator))
             result.push_back(move(generator));
     };
 
@@ -166,6 +216,16 @@ StabiliserOrbits::StabiliserOrbits(unsigned degree, vector<Permutation> generato
         _group = make_shared<const PermutationGroup>(degree, _generators);
 }
 
+template <typename Cache_>
+auto StabiliserOrbits::make_room(Cache_ & cache, std::size_t & bytes, std::size_t more) -> void
+{
+    if (bytes + more > _cache_limit) {
+        cache.clear();
+        bytes = 0;
+    }
+    bytes += more;
+}
+
 auto StabiliserOrbits::stabiliser(vector<unsigned> fixed) -> Group
 {
     if (fixed.empty())
@@ -183,8 +243,8 @@ auto StabiliserOrbits::stabiliser(vector<unsigned> fixed) -> Group
         return parent;
 
     auto result = parent->moves(last) ? make_shared<const PermutationGroup>(parent->stabiliser(last)) : parent;
-    if (_groups.size() >= _cache_limit)
-        _groups.clear();
+    // A group that is the same as its parent's shares it, but is charged for it anyway.
+    make_room(_groups, _groups_bytes, result->approximate_bytes() + key.size() * sizeof(unsigned));
     _groups.emplace(move(key), result);
     return result;
 }
@@ -225,9 +285,25 @@ auto StabiliserOrbits::orbit(const vector<unsigned> & fixed, unsigned vertex) ->
         return _nothing;
     }
 
-    auto result = make_shared<const Orbit>(orbit_with_representatives(generators, vertex));
-    if (_orbits.size() >= _cache_limit)
-        _orbits.clear();
+    auto result = make_shared<Orbit>();
+    vector<bool> seen(generators[0].size(), false);
+    seen[vertex] = true;
+    result->push_back(vertex);
+    for (std::size_t i = 0; i < result->size(); ++i)
+        for (auto & g : generators) {
+            auto to = g[(*result)[i]];
+            if (! seen[to]) {
+                seen[to] = true;
+                result->push_back(to);
+            }
+        }
+    result->erase(result->begin());
+    make_room(_orbits, _orbits_bytes, (result->size() + key.first.size()) * sizeof(unsigned) + 128);
     _orbits.emplace(move(key), result);
     return result;
+}
+
+auto StabiliserOrbits::orbit_with_representatives(const vector<unsigned> & fixed, unsigned vertex) -> vector<pair<unsigned, Permutation>>
+{
+    return gss::innards::orbit_with_representatives(stabiliser_generators(fixed), vertex);
 }

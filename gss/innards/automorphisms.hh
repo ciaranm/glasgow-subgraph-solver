@@ -39,15 +39,14 @@ namespace gss::innards
     class StabiliserOrbits
     {
     public:
-        /// The other members of an orbit, each with an element of the stabiliser that takes the
-        /// vertex asked about to it.
-        using Orbit = std::vector<std::pair<unsigned, Permutation>>;
+        /// The other members of an orbit.
+        using Orbit = std::vector<unsigned>;
 
     private:
         using Group = std::shared_ptr<const PermutationGroup>;
 
         Stabilisers _stabilisers;
-        std::size_t _cache_limit;
+        std::size_t _cache_limit, _groups_bytes = 0, _orbits_bytes = 0;
         std::vector<Permutation> _generators;
 
         // Only if we are being exact.
@@ -62,17 +61,25 @@ namespace gss::innards
         std::vector<unsigned> _enough_to_fix;
         const std::shared_ptr<const Orbit> _nothing = std::make_shared<const Orbit>();
 
+        template <typename Cache_>
+        auto make_room(Cache_ & cache, std::size_t & bytes, std::size_t more) -> void;
+
         auto stabiliser(std::vector<unsigned> fixed) -> Group;
 
         auto stabiliser_generators(const std::vector<unsigned> & fixed) -> std::vector<Permutation>;
 
     public:
-        /// The caches are emptied when they hold this many entries, which costs only time.
-        StabiliserOrbits(unsigned degree, std::vector<Permutation> generators, Stabilisers stabilisers, std::size_t cache_limit = 10000);
+        /// Each of the two caches is emptied when it would hold more than about this many bytes,
+        /// which costs only time.
+        StabiliserOrbits(unsigned degree, std::vector<Permutation> generators, Stabilisers stabilisers, std::size_t cache_limit = 1 << 28);
 
         /// The orbit of this vertex, without the vertex itself. This is fastest if the fixed
         /// vertices are in the order the search decided them.
         auto orbit(const std::vector<unsigned> & fixed, unsigned vertex) -> std::shared_ptr<const Orbit>;
+
+        /// The same, each with an element of the stabiliser that takes the vertex asked about to
+        /// it. This is not kept, since these can be large.
+        auto orbit_with_representatives(const std::vector<unsigned> & fixed, unsigned vertex) -> std::vector<std::pair<unsigned, Permutation>>;
     };
 }
 

@@ -74,6 +74,9 @@ namespace gss::innards
 
         auto order() const -> loooong;
 
+        /// Roughly how much memory this takes.
+        auto approximate_bytes() const -> std::size_t;
+
         /// Does any element move this point?
         auto moves(unsigned point) const -> bool;
 

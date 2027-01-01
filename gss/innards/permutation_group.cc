@@ -199,6 +199,14 @@ auto PermutationGroup::order() const -> loooong
     return result;
 }
 
+auto PermutationGroup::approximate_bytes() const -> size_t
+{
+    auto result = sizeof(*this) + _generators.size() * (sizeof(Generator) + 2 * _degree * sizeof(unsigned));
+    for (auto & level : _levels)
+        result += sizeof(Level) + (level.generators.size() + level.orbit.size() + 2 * _degree) * sizeof(unsigned);
+    return result;
+}
+
 auto PermutationGroup::moves(unsigned point) const -> bool
 {
     for (auto & g : _generators)

@@ -888,18 +888,18 @@ auto HomomorphismSearcher::restarting_search(
     auto use_symmetries_of_refuted = [&](int value) -> bool {
         auto orbit = pattern_orbit(assignments, branch_domain->v);
         if (PatternSymmetries::Skip == params.pattern_symmetries) {
-            for (auto & image : *orbit) {
-                auto i = image.first * model.target_size + unsigned(value);
+            for (auto image : *orbit) {
+                auto i = image * model.target_size + unsigned(value);
                 ++_skips[i];
                 undo_skips.added.push_back(i);
             }
             return true;
         }
 
-        for (auto & image : *orbit) {
+        for (auto image : *orbit) {
             // Without injectivity, propagation can have given another member of the orbit
             // this value already.
-            if (assignments.contains({image.first, unsigned(value)})) {
+            if (assignments.contains({image, unsigned(value)})) {
                 ++_symmetry_wipeouts;
                 return false;
             }
@@ -908,8 +908,8 @@ auto HomomorphismSearcher::restarting_search(
             return true;
 
         vector<bool> in_orbit(model.pattern_size, false);
-        for (auto & image : *orbit)
-            in_orbit[image.first] = true;
+        for (auto image : *orbit)
+            in_orbit[image] = true;
         if (current_domains == &domains) {
             domains_after_deletions = Domains(domains);
             current_domains = &domains_after_deletions;

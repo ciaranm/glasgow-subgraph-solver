@@ -75,11 +75,14 @@ namespace
 
                     for (auto * orbits : {&exact, &fixing, &forgetful}) {
                         set<unsigned> found;
-                        for (auto & [w, p] : *orbits->orbit(fixed, v)) {
+                        for (auto & [w, p] : orbits->orbit_with_representatives(fixed, v)) {
                             REQUIRE(p[v] == w);
                             REQUIRE(std::binary_search(stabiliser.begin(), stabiliser.end(), p));
                             REQUIRE(found.insert(w).second);
                         }
+                        auto without = *orbits->orbit(fixed, v);
+                        REQUIRE(without.size() == found.size());
+                        REQUIRE(set<unsigned>(without.begin(), without.end()) == found);
                         if (orbits == &fixing)
                             REQUIRE(std::includes(expected.begin(), expected.end(), found.begin(), found.end()));
                         else
