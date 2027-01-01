@@ -1,6 +1,7 @@
 # Symmetry handling by refutation order
 
-**Status: a plan. None of this is in the solver.** The ideas have been checked on small
+**Status: mostly a plan. Only the groups (step 1 of the [plan](#plan)) are written, and the search
+does not use them yet.** The ideas have been checked on small
 instances by three standalone prototypes (see [Evidence](#evidence)), and nothing has been
 measured inside the solver.
 
@@ -334,7 +335,11 @@ Start with deciding, injective, pattern symmetries, sequential.
 
 1. **Groups.** Add dejavu, and a component that gives the orbit of a vertex under the stabiliser
    of a set, with a permutation for each member. Test it against brute force, including labels,
-   loops and directed edges.
+   loops and directed edges. **Done**, in `innards/automorphisms.hh` and
+   `innards/permutation_group.hh`. It has both the exact stabiliser and the one from the
+   generators that fix every decided vertex. Only generators are taken from dejavu. The
+   Schreier structure is our own, seeded, and built from random elements, so it is not yet the
+   deterministic one that counting needs.
 2. **Search.** Apply the rule in `HomomorphismSearcher::restarting_search`, after a value is
    refuted, both by propagation and by search. Domains are `const` there, and values are
    collected before the loop, so deletions need a local copy. Put deleting and skipping behind a

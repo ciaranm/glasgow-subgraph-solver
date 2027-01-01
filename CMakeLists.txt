@@ -127,6 +127,17 @@ if(NOT nlohmann_json_FOUND)
     FetchContent_MakeAvailable(nlohmann_json)
 endif()
 
+# dejavu, for finding automorphisms. It is only headers, and its own CMakeLists.txt sets
+# global options and builds an executable, so point SOURCE_SUBDIR at nothing to have the
+# files and not that.
+FetchContent_Declare(
+        dejavu
+        GIT_REPOSITORY https://github.com/markusa4/dejavu.git
+        GIT_TAG f9844859d9f3be5558a8f3957029236a7d26ff65 # main, 2026-10-20
+        SOURCE_SUBDIR headers-only
+)
+FetchContent_MakeAvailable(dejavu)
+
 SET(CATCH_CONFIG_ENABLE_ALL_STRINGMAKERS ON)
 
 # VeriPB, if present, is used by the proof-verification tests (see gss/CMakeLists.txt).

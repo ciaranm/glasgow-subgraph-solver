@@ -1,0 +1,93 @@
+#ifndef GLASGOW_SUBGRAPH_SOLVER_GUARD_SRC_INNARDS_PERMUTATION_GROUP_HH
+#define GLASGOW_SUBGRAPH_SOLVER_GUARD_SRC_INNARDS_PERMUTATION_GROUP_HH 1
+
+#include <gss/loooong.hh>
+
+#include <cstddef>
+#include <random>
+#include <utility>
+#include <vector>
+
+namespace gss::innards
+{
+    /// A permutation of 0 to n - 1, taking i to the ith entry.
+    using Permutation = std::vector<unsigned>;
+
+    /**
+     * A group of permutations, given by generators, held as a base and strong generating set
+     * (a Schreier-Sims structure).
+     *
+     * The structure is built from random elements, so it can, with a very small probability,
+     * be incomplete: a stabiliser can be too small. It cannot be wrong in any other way. Every
+     * permutation that comes out is a product of generators and their inverses, and one that
+     * comes from a stabiliser does fix what it should. That is enough when deciding, where
+     * missing some symmetries is harmless, but not when counting: see
+     * dev_docs/symmetry-handling.md. The randomness is seeded, so the same generators always
+     * give the same structure.
+     */
+    class PermutationGroup
+    {
+    private:
+        struct Generator
+        {
+            Permutation forward, inverse;
+        };
+
+        // The elements fixing the base points of all the levels before this one, and how to
+        // take this level's base point to everything in its orbit under them: each member of
+        // the orbit other than the base point is some generator applied to an earlier member.
+        struct Level
+        {
+            unsigned base_point;
+            std::vector<unsigned> generators;
+            std::vector<unsigned> orbit;
+            std::vector<int> reached_by;
+            std::vector<unsigned> reached_from;
+        };
+
+        unsigned _degree;
+        std::vector<Generator> _generators;
+        std::vector<Level> _levels;
+
+        explicit PermutationGroup(unsigned degree);
+
+        auto add_level(unsigned base_point) -> void;
+        auto extend_orbit(Level & level) -> void;
+
+        // Divide this by coset representatives, for as long as it is in the group according to
+        // the structure, and then if anything is left of it, add that. Was there anything?
+        auto sift_and_add(Permutation p) -> bool;
+
+        auto random_element(std::mt19937 & rand) const -> Permutation;
+
+        // Everything from this level on, which is the stabiliser of the base points before it.
+        auto from_level(std::size_t level) const -> PermutationGroup;
+
+    public:
+        PermutationGroup(unsigned degree, const std::vector<Permutation> & generators);
+
+        /// How many points do we act on?
+        auto degree() const -> unsigned;
+
+        /// Is the identity the only element?
+        auto trivial() const -> bool;
+
+        auto order() const -> loooong;
+
+        /// Does any element move this point?
+        auto moves(unsigned point) const -> bool;
+
+        /// Generators for the group, not necessarily those it was made from.
+        auto generators() const -> std::vector<Permutation>;
+
+        /// The subgroup of elements that fix this point.
+        auto stabiliser(unsigned point) const -> PermutationGroup;
+    };
+
+    /// Every point that some product of these generators takes this point to, other than itself,
+    /// with such a product for each.
+    auto orbit_with_representatives(const std::vector<Permutation> & generators, unsigned point)
+        -> std::vector<std::pair<unsigned, Permutation>>;
+}
+
+#endif

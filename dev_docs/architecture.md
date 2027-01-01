@@ -71,6 +71,10 @@ homomorphism variants are all configurations of it.
   left out of the plan. `build_supplemental_graphs()` and
   `tighten_domains_with_supplementals()` are split out so staged solving can defer them past a first
   search round. Clique-size constraints live in `innards/clique_size_constraints.{hh,cc}`.
+- **Pattern symmetries** (`innards/automorphisms.{hh,cc}`, `innards/permutation_group.{hh,cc}`) finds
+  an `InputGraph`'s automorphisms, and orbits under those that fix some of the vertices. Only
+  `automorphisms.cc` includes dejavu, and every generator it gives is checked against the graph. See
+  [symmetry-handling.md](symmetry-handling.md).
 - **`HomomorphismDomain`** (`innards/homomorphism_domain.hh`) is one CP variable's domain: an
   `SVOBitset` of still-possible target vertices plus bookkeeping.
 - **`HomomorphismSearcher`** (`innards/homomorphism_searcher.{hh,cc}`) is the backtracking engine:
@@ -163,8 +167,8 @@ places, each with its own seed: the searcher's value ordering, and `innards/samp
 ## Build and tests
 
 CMake with four presets — `release`, `debug`, `sanitize` (ASan + UBSan) and `coverage` (gcov) — see
-`CMakePresets.json`. The library and drivers need GMP; Catch2, cxxopts and nlohmann/json are fetched
-via `FetchContent` when not already installed. Unit tests live next to the code they cover (`gss/**/<name>_test.cc`, registered in
+`CMakePresets.json`. The library and drivers need GMP; cxxopts and dejavu are fetched via
+`FetchContent`, and so are Catch2 and nlohmann/json when not already installed. Unit tests live next to the code they cover (`gss/**/<name>_test.cc`, registered in
 `gss/CMakeLists.txt`) and run under `ctest`. Proof-verification tests (`src/CMakeLists.txt`,
 `test-instances/verify_proof.bash`) run the solver under VeriPB and are only registered when `veripb`
 is found. `run-tests.bash` is a small end-to-end smoke test over the binaries.

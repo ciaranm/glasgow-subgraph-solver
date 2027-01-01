@@ -20,6 +20,7 @@ add_library(glasgow_subgraphs
         restarts.cc
         sip_decomposer.cc
         timeout.cc
+        innards/automorphisms.cc
         innards/cheap_all_different.cc
         innards/clique_size_constraints.cc
         innards/split_proof.cc
@@ -30,6 +31,7 @@ add_library(glasgow_subgraphs
         innards/homomorphism_proofs.cc
         innards/homomorphism_searcher.cc
         innards/homomorphism_traits.cc
+        innards/permutation_group.cc
         innards/proof.cc
         innards/sampling.cc
         innards/supplemental_graphs.cc
@@ -57,6 +59,8 @@ target_link_libraries(glasgow_subgraphs PUBLIC
 # PRIVATE: nlohmann/json is slow to compile and is confined to json_graph.cc, so it
 # must not leak into anything that merely links the library.
 target_link_libraries(glasgow_subgraphs PRIVATE nlohmann_json::nlohmann_json)
+# The same goes for dejavu, in automorphisms.cc. SYSTEM, because it has warnings.
+target_include_directories(glasgow_subgraphs SYSTEM PRIVATE ${dejavu_SOURCE_DIR})
 
 add_executable(subgraph_isomorphism_test subgraph_isomorphism_test.cc)
 target_link_libraries(subgraph_isomorphism_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
@@ -77,6 +81,10 @@ add_test(NAME loooong_test COMMAND $<TARGET_FILE:loooong_test>)
 add_executable(svo_bitset_test innards/svo_bitset_test.cc)
 target_link_libraries(svo_bitset_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
 add_test(NAME svo_bitset_test COMMAND $<TARGET_FILE:svo_bitset_test>)
+
+add_executable(automorphisms_test innards/automorphisms_test.cc)
+target_link_libraries(automorphisms_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
+add_test(NAME automorphisms_test COMMAND $<TARGET_FILE:automorphisms_test>)
 
 add_executable(json_graph_test formats/json_graph_test.cc)
 target_link_libraries(json_graph_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
