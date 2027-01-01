@@ -1,7 +1,7 @@
 # Symmetry handling by refutation order
 
 **Status: a plan. None of this is in the solver.** The ideas have been checked on small
-instances by two standalone prototypes (see [Evidence](#evidence)), and nothing has been
+instances by three standalone prototypes (see [Evidence](#evidence)), and nothing has been
 measured inside the solver.
 
 The aim is symmetry handling that is safe enough to be on by default, and that can be proof
@@ -20,6 +20,18 @@ first is, by definition, smallest.
 5. **On by default**, eventually, at least for deciding injective instances.
 
 Comparing many symmetry breaking methods is not a goal here. This is one method.
+
+How far each goal is met by the argument alone:
+
+- Goal 1 is met for deciding, where every deletion is implied. When counting, the deletions are
+  symmetry breaking again, and each combination has to be argued or refused.
+- Goal 2 can be proved only for heuristics without memory (see [Never worse](#never-worse)). With
+  the defaults it has to be measured.
+
+**The first question is whether "safe to turn on by default" is achievable for deciding.** Proofs
+are part of answering it: they are how we know that a good result is not from cheating. So
+proofs come before measuring, and a proof that is large, and written at the end, is acceptable
+for now (see [Limits](#limits)).
 
 ## The problem with lex constraints
 
@@ -86,10 +98,39 @@ tried first, `p = t`. Both agree with `A`, so `f(g(a)) = f(a)` for each decided 
 injectivity gives `g(a) = a`. So `g` is in `H`, and so is its inverse. Since `f ∘ g` takes
 `g⁻¹(p)` to `t`, and `g⁻¹(p)` is in the orbit of `p`, the deletion removed it.
 
+That shows at most one of each class is found. At least one is, too. Suppose a class lost every
+member, and take the member `f` that was deleted earliest, at a node with decisions `A`, after
+`p = t` was finished, by some `h` in `H`. Then `f ∘ h` agrees with `A` and takes `p` to `t`, so it
+was in the subtree that had just finished. It was not found, so it was deleted before `f` was.
+
 So this is the same pruning as full SBDS, but only needs the orbit of one vertex under a
 pointwise stabiliser. The number of solutions is `|G|` times the number found.
 
-Without injectivity the deletions are still sound, but the completeness argument fails.
+Without injectivity the deletions are still sound, but the completeness argument fails. The
+weights below may be the answer: their derivation does not use injectivity. That has not been
+tested.
+
+#### A smaller group
+
+The group used need not be all of `G`. A subgroup is a symmetry group too, and acts freely on
+the solutions of an injective problem. So if generators are missed, the count is still exact,
+provided that it is **the order of the group actually used** times the number found. Multiplying
+by the order of the full group is wrong.
+
+What is not safe is a group structure that disagrees with itself:
+
+- an orbit taken over only some of the elements of a stabiliser;
+- stabilisers that are each a genuine subgroup, but where a child's is not inside its
+  parent's.
+
+Both give wrong counts (see [Evidence](#evidence)). The robust form is to give each solution
+found the product of the orbit sizes used at its decisions, and add those up. This is exact
+whenever each node uses a genuine subgroup of its parent's group that fixes the parent's
+branching vertex. It needs no group order, and with exact stabilisers it is the order of the
+group.
+
+For deciding, none of this matters. Any set of genuine automorphisms that fix the decided
+vertices gives valid deletions.
 
 With both kinds of symmetry, duplicates can survive: a pattern symmetry and a target symmetry
 can each move a decision, and cancel out. Exact counts are still possible. Give each solution
@@ -104,6 +145,15 @@ number of solutions. At each node, this is double counting the pairs `(q, u)` of
 that lie in the two orbits. With only pattern symmetries the product is `|G|`, and with only
 target symmetries it is the product of the orbit sizes. Weights need not be integers, so they
 must be added exactly.
+
+There is no shorter way to say how many solutions the deletions removed. The two groups together
+do not act freely, so classes differ in size, and the rule leaves duplicates as well. This only
+matters for counting: when deciding, nothing is removed, because every deletion is implied.
+
+The weights have costs. Every solution has to be reached one at a time, which rules out the last
+vertex and splitting, and a fraction cannot go in a
+[counting statement](counting-statements.md). So **count with one kind of symmetry at first**,
+the pattern's, where the weight is the same for every solution.
 
 ### Never worse
 
@@ -157,12 +207,31 @@ restarts, which just carry on the list. Only cubes whose images are used need to
 
 The witness means that a permutation is needed, not just an orbit.
 
+The `d` definitions have to be in the core, and that is why each witness sets the `d` of every
+cube not yet refuted to 0. Leaving them derived would make the witnesses short, and would be
+unsound: a witness of `di → 1`, `si → 1` and nothing else would then derive anything at all.
+VeriPB does not allow it. `load_order` appears to move every derived constraint into the core, so
+a definition left derived is checked as if it were there. (A proof of a satisfiable formula that
+tries this is rejected, at the goal for the `d` definition.)
+
 ### What has to change in our proofs
 
 - **Nogoods must not go in the core.** `Proof::incorrect_guess` moves each one there, and
   `Proof::back_up_to_top` copies them there at a restart. Dominance has to re-prove every core
   constraint under the witness, and a nogood's image does not follow. This is for deleting
   `solx` constraints, which a decision proof does not have, so nogoods can stay derived.
+
+  These two and `solx` are the only moves to the core outside the split proofs, and restart
+  nogoods are derived already. So a decision proof just leaves the move out, and this should not
+  limit which features can be combined when deciding.
+
+  Posting every image of each nogood does not lift the restriction, for two reasons:
+  - The witness takes an assignment *into* the refuted cube, and the result has to satisfy the
+    core. With that cube's nogood in the core, it cannot, whatever else is there.
+  - Later witnesses come from other stabilisers, so the nogoods in the core would have to be
+    closed under the whole group, and the orbit of one nogood can be as large as the group.
+- **The order is loaded before anything else is derived**, because loading it moves what has been
+  derived into the core.
 - **The core must be symmetric.** The OPB model should be, and supplemental graph constraints
   are derived. Neither has been checked against the real encoding.
 - **Cubes that fail in propagation need their nogood written**, if an image of it is used.
@@ -172,24 +241,56 @@ The witness means that a permutation is needed, not just an orbit.
 ### Limits
 
 - **Counting needs something else.** Each `solx` puts a constraint in the core that is not
-  symmetric, and excluding a solution because its image was counted is not implied.
+  symmetric, and excluding a solution because its image was counted is not implied. See
+  [Counting proofs](#counting-proofs).
 - **Size.** Each witness lists every later cube, so the bookkeeping is quadratic in their number.
-  For eight pigeons in seven holes, symmetry took the search from 8660 nodes to 64, but the
-  proof from 790KB to 826KB, about 600KB of which is this bookkeeping.
+  No encoding that avoids this has been found for VeriPB as it is. For eight pigeons in seven
+  holes, symmetry took the search from 8660 nodes to 64, but the proof from 790KB to 826KB, about
+  600KB of which is this bookkeeping. The proof with symmetry was the larger one for four, five
+  and six holes too.
+- **The permutation.** Each witness also lists every `x` variable it moves: the pattern vertices
+  moved, times the size of the target. The checker then looks again at every model constraint
+  that mentions one. This is for each value deleted, and has not been measured on a real model.
+
+Both are accepted for now. If the method turns out to be worth having, the extension below is
+what makes the proofs small.
+
+### Counting proofs
+
+A sketch, not worked out. It may be possible to do this as
+[split counting](split-counting.md#proofs) does, with a counting statement in place of `solx`.
+
+- With a statement, what the search derives for a finished subtree is "every solution in this
+  cube is an object of this node". That is implied, so its images are implied too, as when
+  deciding.
+- The count then comes from the statement's shape: an `or` over the orbit, whose children are
+  one shared child with its variables permuted. The counter needs no group theory, and the count
+  is the product of orbit sizes from [A smaller group](#a-smaller-group).
+- It needs a new kind of node, for a child with its variables permuted. `distinct` already does
+  this for interchangeable vertices, but not for a group in general.
+- The open part is deriving the image. The cube definitions would have to mention gates. A gate
+  defined before the order is loaded ends up in the core, where the witness has to preserve it,
+  and one defined afterwards cannot be added to a definition that the order already depends on.
+  This probably needs the extension below.
 
 ### A VeriPB extension
 
 If a cube could be **appended to a loaded order**, witnesses would not mention cubes that do not
 exist yet, and the proof could be streamed. Nothing would have to be retracted. Appending only
 splits the tie between assignments in no cube so far, so what was strictly smaller stays so.
-The doubtful part is earlier `red` steps that may have relied on that tie. This is a sketch,
-and needs a proof.
+The doubtful part is earlier `red` steps that may have relied on that tie.
+
+Extending and shrinking an order as the proof goes is understood in theory, and is sound subject
+to some messy technicalities (Ciaran). It is to be looked at carefully only once the method as a
+whole has been shown to be worth it. CakePB would need it too.
 
 ## Computing the groups
 
-- Use [dejavu](https://github.com/markusa4/dejavu) for generators and a Schreier structure.
-  This adds a dependency. Vertex labels, edge labels, loops and edge directions all have to be
-  encoded, and the group must be computed on the original graphs.
+- Use [dejavu](https://github.com/markusa4/dejavu) for generators. This adds a dependency.
+  Vertex labels, edge labels, loops and edge directions all have to be encoded, and the group
+  must be computed on the original graphs.
+- Check each generator against the input graphs ourselves. Then nothing depends on dejavu being
+  right, only on how much it finds.
 - An orbit is only needed when a node takes a *second* branch.
 - `H` depends on which vertices are decided, not on their values, so it can be cached by that set.
 - Once `H` is trivial, it is trivial for the whole subtree.
@@ -198,9 +299,19 @@ These matter. On the experimental `clean-dejavu` branch, which recomputes a stab
 it goes, counting a star with six leaves in a random 40 vertex target took 5.5s without
 symmetry, 0.015s with a static order, and 0.20s with a dynamic one.
 
+The exact stabiliser of an arbitrary set of decided vertices means changing the base of the
+Schreier structure as the variable order changes. For deciding there is a nearly free
+alternative, which is sound because any subgroup is: keep only the generators that fix every
+decided vertex, and take the orbit under those. Measure it against the exact orbit.
+
 dejavu is randomised and can miss symmetries. That is harmless for deciding, and proofs check
-each permutation used. It is **not** harmless for counting, where the group order and orbits have
-to be exact, so counting needs a deterministic completion of the Schreier structure.
+each permutation used. It is harmless for counting as well, as long as the multiplier is for the
+group that was used (see [A smaller group](#a-smaller-group)). What counting cannot have is a
+Schreier structure that is incomplete for its own generators, which gives orbits that are too
+small, or stabilisers that do not nest. How dejavu's structure behaves there has not been checked.
+So for counting, compute the stabilisers from the checked generators deterministically.
+
+A randomised group also makes the search tree differ between runs, unless it can be seeded.
 
 ## Interactions
 
@@ -210,7 +321,7 @@ To be moved into [option-compatibility.md](option-compatibility.md) as each is i
 |---|---|
 | less-than and occurs-less constraints | Refuse. They are not implied. |
 | `--assume` | Not symmetric. Use only automorphisms that preserve the assumptions, or refuse at first. |
-| non-injective, locally injective | Sound for deciding. Refuse for counting. |
+| non-injective, locally injective | Sound for deciding. Refuse for counting, unless the weights turn out to cover it. |
 | induced, directed, labelled | Fine if the group is right. Labels and proofs are refused together already. |
 | restarts, staging, when deciding | Fine. Images of nogoods are optional extra pruning. |
 | restarts, when counting | A class can be counted twice, unless every image of each nogood is posted. Refuse at first. |
@@ -230,20 +341,25 @@ Start with deciding, injective, pattern symmetries, sequential.
    hidden option.
 3. **Testing.** Add the options to `option_sweep_test.cc` and `random_homomorphism_test.cc`. Most
    small random graphs have little symmetry, so add families that do.
-4. **Measuring.** Compare with no symmetry on the usual benchmarks, for time and nodes. Look for
-   the worst slowdowns, not the average. **This decides whether the rest is worth doing.**
-5. **Proofs.** Buffered, as above, with nogoods kept derived. Extend the proof sweep.
+4. **Proofs.** Buffered, as above, with nogoods kept derived. Large proofs are fine at this
+   stage. Check a dominance step against the real OPB model first. Extend the proof sweep.
+5. **Measuring.** Compare with no symmetry on the usual benchmarks, for time and nodes. Look for
+   the worst slowdowns, not the average. Check proofs for what is measured, as far as their size
+   allows. **This decides whether the rest is worth doing.**
 6. **On by default** for deciding, if 4 and 5 allow it.
-7. **Later**, in no fixed order: counting with pattern symmetries, target symmetries, both with
-   weights, images of nogoods at restarts, and the VeriPB extension.
+7. **Then**, if it is worth it, the VeriPB extension, so that proofs are small and can be
+   streamed.
+8. **Later**, in no fixed order: counting with pattern symmetries and its proofs, target
+   symmetries, both with weights, and images of nogoods at restarts.
 
 ## Open questions
 
 - Is deleting or skipping better, with dom/wdeg and value saving?
 - Which images of nogoods are worth posting at a restart? There can be very many.
-- How can counts be certified? Perhaps through
-  [counting statements](counting-statements.md), which already show two formulas have equally
-  many solutions.
+- How can counts be certified? Perhaps as in [Counting proofs](#counting-proofs).
+- Do the weights give exact counts without injectivity?
+- Is the exact stabiliser worth its cost when deciding, over the generators that fix the
+  decided vertices?
 - How much of this is new? Compare carefully with SBDS (Backofen and Will; Gent and Smith),
   GE-trees (Roney-Dougal et al.), and Puget's work on all-different problems and on dynamic lex
   constraints. The pruning is SBDS. What may be new is how little it needs here, the weights,
@@ -251,14 +367,15 @@ Start with deciding, injective, pattern symmetries, sequential.
 
 ## Evidence
 
-The prototypes are in [`symmetry-prototypes/`](symmetry-prototypes/). Both use undirected,
-unlabelled, loopless graphs, with patterns of 3 to 5 vertices and targets of 4 to 7, induced and
+The prototypes are in [`symmetry-prototypes/`](symmetry-prototypes/). All use undirected,
+unlabelled, loopless graphs, with patterns of 3 to 6 vertices and targets of 4 to 7, induced and
 not. They list the groups explicitly, and choose branches at random.
 
 ```shell
 cd dev_docs/symmetry-prototypes
-python3 search_prototype.py   # about 40 seconds
-python3 proof_prototype.py    # about 30 seconds, needs veripb
+python3 search_prototype.py     # about 40 seconds
+python3 proof_prototype.py      # about 30 seconds, needs veripb
+python3 subgroup_prototype.py   # about 40 seconds
 ```
 
 **Search**, on 293,528 instances, compared with brute force. There were no wrong decisions, lost
@@ -276,3 +393,16 @@ With both kinds of symmetry, about 5% of instances had duplicates left.
 were verified. This is weaker than it sounds, because on most instances this small `rup` could
 have replaced every `dom`. Of 2,671 proofs with a chosen step that did need dominance, all were
 rejected with the identity as the witness, and all were rejected with nogoods in the core.
+
+**Smaller groups**, on 637,871 instances with a pattern symmetry, counting with pattern
+symmetries, compared with brute force, deleting and skipping:
+
+| Group used | Count | Wrong, deleting | Wrong, skipping |
+|---|---|---|---|
+| a random subgroup, exact stabilisers in it | its order × found | 0 | 0 |
+| the same | the full group's order × found | 169,656 | 169,656 |
+| at each node, a random subgroup of the parent's | sum of products of orbit sizes | 0 | 0 |
+| at each node, a random subgroup of the true stabiliser | the same | 6,034 | 5,422 |
+| the true stabiliser, orbit over some of its elements | the same | 51,706 | 48,496 |
+
+The subgroup was a proper one on 483,661 of the instances.
