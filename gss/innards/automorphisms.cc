@@ -189,24 +189,40 @@ auto StabiliserOrbits::stabiliser(vector<unsigned> fixed) -> Group
     return result;
 }
 
+auto StabiliserOrbits::stabiliser_generators(const vector<unsigned> & fixed) -> vector<Permutation>
+{
+    if (Stabilisers::Exact == _stabilisers)
+        return stabiliser(fixed)->generators();
+
+    vector<Permutation> result;
+    for (auto & g : _generators)
+        if (std::all_of(fixed.begin(), fixed.end(), [&](unsigned f) { return g[f] == f; }))
+            result.push_back(g);
+    return result;
+}
+
 auto StabiliserOrbits::orbit(const vector<unsigned> & fixed, unsigned vertex) -> shared_ptr<const Orbit>
 {
+    if (! _enough_to_fix.empty() && fixed.size() >= _enough_to_fix.size() && std::equal(_enough_to_fix.begin(), _enough_to_fix.end(), fixed.begin()))
+        return _nothing;
+
     pair<vector<unsigned>, unsigned> key{fixed, vertex};
     sort(key.first.begin(), key.first.end());
     if (auto it = _orbits.find(key); it != _orbits.end())
         return it->second;
 
-    vector<Permutation> generators;
-    switch (_stabilisers) {
-    case Stabilisers::Exact:
-        generators = stabiliser(fixed)->generators();
-        break;
-
-    case Stabilisers::FixingGenerators:
-        for (auto & g : _generators)
-            if (std::all_of(fixed.begin(), fixed.end(), [&](unsigned f) { return g[f] == f; }))
-                generators.push_back(g);
-        break;
+    auto generators = stabiliser_generators(fixed);
+    if (generators.empty()) {
+        // Do not put this in the cache: it is quicker to recognise by how the vertices begin.
+        _enough_to_fix = fixed;
+        while (! _enough_to_fix.empty()) {
+            auto fewer = _enough_to_fix;
+            fewer.pop_back();
+            if (! stabiliser_generators(fewer).empty())
+                break;
+            _enough_to_fix = move(fewer);
+        }
+        return _nothing;
     }
 
     auto result = make_shared<const Orbit>(orbit_with_representatives(generators, vertex));

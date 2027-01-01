@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <map>
@@ -1048,4 +1049,239 @@ TEST_CASE("a sample needs counting, and the whole search")
     CHECK(! stopped.complete);
     CHECK(stopped.solution_count == 5);
     CHECK(stopped.sampled_solutions.empty());
+}
+
+namespace
+{
+    // A random graph of the given family that has this automorphism, and maybe others: what is
+    // at each pair of vertices is decided once for the whole of the pair's orbit.
+    auto random_symmetric_graph(const vector<int> & automorphism, double edge_probability, double loop_probability,
+        const Family & family, mt19937 & rng) -> InputGraph
+    {
+        int n = int(automorphism.size());
+        InputGraph g{n, family.vertex_labels, family.edge_labels, family.directed};
+        uniform_real_distribution<double> dist{0.0, 1.0};
+        set<pair<int, int>> seen;
+        vector<bool> labelled(n, false);
+
+        for (int v = 0; v < n; ++v) {
+            if (family.vertex_labels && ! labelled[v]) {
+                auto label = random_label(rng);
+                for (int i = v; ! labelled[i]; i = automorphism[i]) {
+                    labelled[i] = true;
+                    g.set_vertex_label(i, label);
+                }
+            }
+
+            for (int w = 0; w < n; ++w) {
+                if (seen.contains({v, w}))
+                    continue;
+                bool add = dist(rng) < (v == w ? (family.loops ? loop_probability : 0.0) : edge_probability);
+                auto label = family.edge_labels ? random_label(rng) : "";
+                for (int a = v, b = w; ! seen.contains({a, b}); a = automorphism[a], b = automorphism[b]) {
+                    seen.emplace(a, b);
+                    if (! family.directed)
+                        seen.emplace(b, a);
+                    if (add && family.directed)
+                        g.add_directed_edge(a, b, label);
+                    else if (add && family.edge_labels)
+                        g.add_edge(a, b, label);
+                    else if (add)
+                        g.add_edge(a, b);
+                }
+            }
+        }
+        return g;
+    }
+
+    auto random_permutation(int n, mt19937 & rng) -> vector<int>
+    {
+        vector<int> result(n);
+        for (int i = 0; i < n; ++i)
+            result[i] = i;
+        std::shuffle(result.begin(), result.end(), rng);
+        return result;
+    }
+
+    struct SymmetryOptions
+    {
+        PatternSymmetries pattern_symmetries;
+        bool exact;
+    };
+
+    constexpr SymmetryOptions all_symmetry_options[] = {
+        {PatternSymmetries::Delete, true},
+        {PatternSymmetries::Delete, false},
+        {PatternSymmetries::Skip, true},
+        {PatternSymmetries::Skip, false}};
+}
+
+// Everything that symmetry deletes is implied, so it should be right for every kind of
+// injectivity, and with every other option that affects the search.
+TEST_CASE("random instances: deciding with pattern symmetries matches the brute-force oracle")
+{
+    mt19937 rng{0x5eed};
+    unsigned long long deletions = 0, skips = 0, unsatisfiable_with_symmetry = 0, satisfiable_with_symmetry = 0;
+
+    for (auto & family : all_families()) {
+        for (int iter = 0; iter < 40; ++iter) {
+            int np = 2 + int(rng() % 3); // 2..4
+            int nt = 2 + int(rng() % 4); // 2..5
+            auto pattern = random_symmetric_graph(random_permutation(np, rng), (rng() % 100) / 100.0, 0.3, family, rng);
+            auto target = random_graph(nt, (rng() % 100) / 100.0, 0.5, family, rng);
+
+            for (auto injectivity : {Injectivity::Injective, Injectivity::LocallyInjective, Injectivity::NonInjective}) {
+                for (bool induced : {false, true}) {
+                    auto expected = brute_force_solutions(pattern, target, injectivity == Injectivity::Injective,
+                        injectivity == Injectivity::LocallyInjective, induced);
+
+                    for (auto & symmetry : all_symmetry_options)
+                        for (int search = 0; search < 4; ++search) {
+                            auto params = make_params(injectivity, induced);
+                            auto options = randomise_search(params, rng);
+                            // a clique pattern should be searched for too, not handed to the clique solver
+                            params.clique_detection = false;
+                            params.pattern_symmetries = symmetry.pattern_symmetries;
+                            params.exact_pattern_stabilisers = symmetry.exact;
+                            INFO("family " << family.name() << ", iteration " << iter
+                                           << ", induced=" << induced << ", injectivity=" << int(injectivity)
+                                           << ", symmetries=" << int(symmetry.pattern_symmetries) << ", exact=" << symmetry.exact
+                                           << ", options:" << options
+                                           << "\n  pattern:" << describe(pattern)
+                                           << "\n  target:" << describe(target)
+                                           << "\n  oracle=" << expected.size());
+                            auto result = solve_homomorphism_problem(pattern, target, params);
+                            CHECK(result.complete);
+                            CHECK((! result.mapping.empty()) == (! expected.empty()));
+                            CHECK((result.mapping.empty() || expected.contains(result.mapping)));
+
+                            auto used = stat(result, "symmetry_deletions") + stat(result, "symmetry_wipeouts") + stat(result, "symmetry_skipped_branches");
+                            (symmetry.pattern_symmetries == PatternSymmetries::Delete ? deletions : skips) += used;
+                            if (used)
+                                ++(expected.empty() ? unsatisfiable_with_symmetry : satisfiable_with_symmetry);
+                        }
+                }
+            }
+        }
+    }
+
+    // or else this has tested nothing
+    INFO("deletions=" << deletions << ", skips=" << skips << ", unsatisfiable=" << unsatisfiable_with_symmetry << ", satisfiable=" << satisfiable_with_symmetry);
+    CHECK(deletions > 5000);
+    CHECK(skips > 200);
+    CHECK(unsatisfiable_with_symmetry > 1000);
+    CHECK(satisfiable_with_symmetry > 200);
+}
+
+// Larger instances, where symmetry does more, compared with the solver without it. When what a
+// search node does depends only on that node, skipping leaves a subtree of the search tree
+// without symmetry, so it cannot be larger.
+TEST_CASE("random instances: pattern symmetries on larger instances, and skipping is never worse")
+{
+    mt19937 rng{0x5eed};
+    unsigned long long nodes_without = 0, nodes_skipping = 0, nodes_deleting = 0, fewer = 0, unsatisfiable = 0;
+
+    for (auto & family : all_families()) {
+        // Without much filtering, or there is little left to search. Labels and directions need
+        // a denser target and a sparser pattern for it not to be refuted straight away.
+        int constrained = int(family.vertex_labels) + int(family.edge_labels) + int(family.directed);
+        for (int iter = 0; iter < 200; ++iter) {
+            double pattern_density = (0.3 + (rng() % 50) / 100.0) / (1 + constrained);
+            double target_density = 0.3 + 0.1 * constrained + (rng() % 30) / 100.0;
+            auto pattern = random_symmetric_graph(random_permutation(6 + int(rng() % 4), rng), pattern_density, 0.1, family, rng);
+            auto target = random_graph(12 + int(rng() % 6), target_density, 0.4, family, rng);
+            bool induced = rng() % 2, no_supplementals = 0 != rng() % 4;
+            auto injectivity = std::array{Injectivity::Injective, Injectivity::Injective, Injectivity::LocallyInjective, Injectivity::NonInjective}[rng() % 4];
+
+            auto solve = [&](PatternSymmetries symmetries, bool exact, unsigned threads) {
+                auto params = make_params(injectivity, induced);
+                params.clique_detection = false;
+                params.no_supplementals = no_supplementals;
+                params.no_nds = no_supplementals;
+                params.value_ordering_heuristic = ValueOrdering::None;
+                params.pattern_symmetries = symmetries;
+                params.exact_pattern_stabilisers = exact;
+                if (1 != threads) {
+                    params.n_threads = threads;
+                    params.restarts_schedule = make_unique<GeometricRestartsSchedule>(2.0, 1.5);
+                }
+                auto result = solve_homomorphism_problem(pattern, target, params);
+                CHECK(result.complete);
+                if (! result.mapping.empty())
+                    CHECK_NOTHROW(verify_homomorphism(pattern, target, injectivity == Injectivity::Injective,
+                        injectivity == Injectivity::LocallyInjective, induced, result.mapping));
+                return result;
+            };
+
+            INFO("family " << family.name() << ", iteration " << iter << ", induced=" << induced
+                           << ", injectivity=" << int(injectivity) << ", no_supplementals=" << no_supplementals
+                           << "\n  pattern:" << describe(pattern)
+                           << "\n  target:" << describe(target));
+            auto without = solve(PatternSymmetries::Ignore, true, 1);
+            unsatisfiable += without.mapping.empty();
+            nodes_without += without.nodes;
+            for (auto & symmetry : all_symmetry_options) {
+                INFO("symmetries=" << int(symmetry.pattern_symmetries) << ", exact=" << symmetry.exact);
+                auto with = solve(symmetry.pattern_symmetries, symmetry.exact, 1);
+                CHECK(with.mapping.empty() == without.mapping.empty());
+                if (PatternSymmetries::Skip == symmetry.pattern_symmetries) {
+                    CHECK(with.nodes <= without.nodes);
+                    CHECK(with.propagations <= without.propagations);
+                    // the first solution found is not one that is skipped
+                    CHECK(with.mapping == without.mapping);
+                }
+                if (symmetry.exact) {
+                    (PatternSymmetries::Skip == symmetry.pattern_symmetries ? nodes_skipping : nodes_deleting) += with.nodes;
+                    fewer += with.nodes < without.nodes;
+                }
+                if (0 == iter % 20)
+                    CHECK(solve(symmetry.pattern_symmetries, symmetry.exact, 3).mapping.empty() == without.mapping.empty());
+            }
+        }
+    }
+
+    INFO("nodes: without=" << nodes_without << ", skipping=" << nodes_skipping << ", deleting=" << nodes_deleting
+                           << ", fewer=" << fewer << ", unsatisfiable=" << unsatisfiable << " ");
+    CHECK(fewer > 300);
+    CHECK(unsatisfiable > 200);
+    CHECK(nodes_skipping < nodes_without);
+    CHECK(nodes_deleting < nodes_without);
+}
+
+TEST_CASE("pattern symmetries refuse what they cannot be used with")
+{
+    InputGraph pattern{3, false, false}, target{4, false, false};
+    pattern.add_edge(0, 1);
+    pattern.add_edge(1, 2);
+    target.add_edge(0, 1);
+    target.add_edge(1, 2);
+
+    auto with_symmetries = [&] {
+        auto params = make_params(Injectivity::Injective, false);
+        params.pattern_symmetries = PatternSymmetries::Delete;
+        return params;
+    };
+
+    auto plain = with_symmetries();
+    CHECK(! solve_homomorphism_problem(pattern, target, plain).mapping.empty());
+
+    auto counting = with_symmetries();
+    counting.count_solutions = true;
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, counting), UnsupportedConfiguration);
+
+    auto proving = with_symmetries();
+    proving.proof_options = ProofOptions{"should-not-be-written.opb", "should-not-be-written.pbp"};
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, proving), UnsupportedConfiguration);
+
+    auto assuming = with_symmetries();
+    assuming.assumptions.emplace_back("0", "0");
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, assuming), UnsupportedConfiguration);
+
+    auto less = with_symmetries();
+    less.pattern_less_constraints.emplace_back("0", "2");
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, less), UnsupportedConfiguration);
+
+    auto occurs_less = with_symmetries();
+    occurs_less.target_occur_less_constraints.emplace_back("0", "2");
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, occurs_less), UnsupportedConfiguration);
 }

@@ -2,6 +2,7 @@
 #define GLASGOW_SUBGRAPH_SOLVER_GUARD_SRC_HOMOMORPHISM_SEARCHER_HH 1
 
 #include <gss/homomorphism.hh>
+#include <gss/innards/automorphisms.hh>
 #include <gss/innards/filter_activations.hh>
 #include <gss/innards/homomorphism_assignments.hh>
 #include <gss/innards/homomorphism_domain.hh>
@@ -9,6 +10,7 @@
 #include <gss/innards/homomorphism_traits.hh>
 #include <gss/innards/watches.hh>
 
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <limits>
@@ -94,6 +96,17 @@ namespace gss::innards
         // branch_assigning_first, or not_ranked. Empty if there is no such list.
         static constexpr unsigned not_ranked = std::numeric_limits<unsigned>::max();
         std::vector<unsigned> _branch_first_ranks, _assign_first_ranks;
+
+        // With pattern symmetries, if there are any. When skipping, for each pattern vertex and
+        // then each target vertex, how many of the search nodes we are in say not to branch on
+        // that.
+        std::unique_ptr<StabiliserOrbits> _pattern_orbits;
+        std::vector<unsigned> _skips, _decided;
+        unsigned long long _symmetry_deletions = 0, _symmetry_wipeouts = 0, _symmetry_skipped_branches = 0;
+        std::chrono::nanoseconds _pattern_orbits_time{0};
+
+        // The orbit of a vertex about to be branched on again, given the decisions so far.
+        auto pattern_orbit(const HomomorphismAssignments & assignments, unsigned branch_v) -> std::shared_ptr<const StabiliserOrbits::Orbit>;
 
         auto bump_pair_weight(unsigned v, unsigned w) -> void;
         auto bump_vertex_weight(unsigned v) -> void;

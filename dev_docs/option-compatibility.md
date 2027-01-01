@@ -51,6 +51,10 @@ apart matters:
 | `--sample-solutions` with `--solution-limit` | …needs every solution to be counted… |
 | `--sample-solutions` with `--decomposition` | Sampling solutions cannot be used with decomposition |
 | `--sample-seed` without `--sample-solutions` | `--sample-seed needs --sample-solutions` |
+| `--pattern-symmetries` when counting | Pattern symmetries cannot yet be used when counting |
+| `--pattern-symmetries` with proof logging | …cannot yet be used with pattern symmetries |
+| `--pattern-symmetries` with `--assume` | …which are not symmetric |
+| `--pattern-symmetries` with less-constraints | …cannot be used with less-constraints |
 | a vertex that does not exist in `--assume`, `--branch-first-on`, `--branch-assigning-first`, or a less-constraint | No vertex named … |
 
 ## What is silently disabled
@@ -212,6 +216,10 @@ Not covered, and worth deciding on separately:
 - **`--split-components`**, which `random_homomorphism_test.cc` checks against plain counting
   in every family, injective and non-injective, instead, with the filters at their
   defaults. It refuses local injectivity.
+- **`--pattern-symmetries`** is not a column, because it is refused when counting, which would
+  leave half of the rows testing nothing. A second case in the same file runs every row that
+  decides with each way of using it, and `random_homomorphism_test.cc` has instances whose
+  patterns are made to be symmetric.
 - **Mixed instances**, as above.
 
 ## The golden table

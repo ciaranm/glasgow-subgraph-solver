@@ -1,5 +1,6 @@
 #include <gss/clique.hh>
 #include <gss/configuration.hh>
+#include <gss/innards/automorphisms.hh>
 #include <gss/innards/clique_size_constraints.hh>
 #include <gss/innards/filter_activations.hh>
 #include <gss/innards/graph_traits.hh>
@@ -330,6 +331,12 @@ HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph
         branch_assigning_first.push_back(vertex_from_user(target, t, "target"));
     for (auto & [p, t] : _imp->params.assumptions)
         assumptions.emplace_back(vertex_from_user(pattern, p, "pattern"), vertex_from_user(target, t, "target"));
+
+    if (PatternSymmetries::Ignore != _imp->params.pattern_symmetries) {
+        auto start = std::chrono::steady_clock::now();
+        pattern_automorphisms = automorphism_generators(pattern);
+        pattern_automorphisms_time = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
+    }
 
     // pattern less than constraints
     if (! _imp->params.pattern_less_constraints.empty()) {

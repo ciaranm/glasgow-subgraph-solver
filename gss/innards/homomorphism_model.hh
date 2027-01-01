@@ -4,9 +4,11 @@
 #include <gss/formats/input_graph.hh>
 #include <gss/homomorphism.hh>
 #include <gss/innards/homomorphism_domain.hh>
+#include <gss/innards/permutation_group.hh>
 #include <gss/innards/proof.hh>
 #include <gss/innards/svo_bitset.hh>
 
+#include <chrono>
 #include <memory>
 
 namespace gss::innards
@@ -68,6 +70,11 @@ namespace gss::innards
         // The params of the same names, decoded.
         std::vector<unsigned> branch_first_on, branch_assigning_first;
         std::vector<std::pair<unsigned, unsigned>> assumptions;
+
+        // Generators for the pattern's automorphisms, if we are to use them, and how long they
+        // took to find.
+        std::vector<Permutation> pattern_automorphisms;
+        std::chrono::microseconds pattern_automorphisms_time{0};
 
         HomomorphismModel(const InputGraph & target, const InputGraph & pattern, const HomomorphismParams & params,
             const std::shared_ptr<Proof> & proof, HomomorphismProofs * proofs);

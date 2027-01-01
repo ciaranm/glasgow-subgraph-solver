@@ -738,3 +738,42 @@ TEST_CASE("option sweep: filtering options do not change the answer")
         CHECK(got_cells.count(key));
     }
 }
+
+// Pattern symmetries are for deciding only, and as a column they would make half of the rows
+// unsupported, leaving those rows testing nothing else. So instead, every row that decides is
+// run again with each way of using them. Most of the families have little symmetry, which is
+// what random_homomorphism_test.cc has families of its own for.
+TEST_CASE("option sweep: pattern symmetries do not change the answer when deciding")
+{
+    auto families = all_families();
+    for (unsigned f = 0; f < families.size(); ++f) {
+        mt19937 rng{0xc0ffee + f};
+        for (int i = 0; i < 4; ++i) {
+            const auto [pattern, target] = families[f].generate(rng, i);
+            map<pair<int, int>, bool> baselines;
+            for (auto & row : sweep_rows()) {
+                if (1 == row[2])
+                    continue;
+                auto key = pair{row[0], row[1]};
+                if (! baselines.contains(key))
+                    baselines.emplace(key, solve(pattern, target, make_baseline_params(row)).satisfiable);
+
+                for (auto symmetries : {PatternSymmetries::Delete, PatternSymmetries::Skip})
+                    for (bool exact : {false, true}) {
+                        auto params = make_params(row);
+                        params.pattern_symmetries = symmetries;
+                        params.exact_pattern_stabilisers = exact;
+                        INFO("config " << encode(row) << " (" << describe(row) << ")"
+                                       << "\n  symmetries=" << int(symmetries) << " exact=" << exact
+                                       << "\n  family " << families[f].name << ", instance " << i
+                                       << "\n  pattern:" << describe(pattern)
+                                       << "\n  target: " << describe(target));
+                        auto answer = solve(pattern, target, params);
+                        CHECK(answer.satisfiable == baselines.at(key));
+                        if (! answer.mapping.empty())
+                            CHECK_NOTHROW(verify_homomorphism(pattern, target, row[0] == 0, row[0] == 1, row[1] == 1, answer.mapping));
+                    }
+            }
+        }
+    }
+}

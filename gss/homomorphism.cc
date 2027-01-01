@@ -997,6 +997,19 @@ auto gss::solve_homomorphism_problem(
             throw UnsupportedConfiguration{"Splitting into components cannot be used with less-constraints"};
     }
 
+    // What symmetry deletes is implied, so it goes with anything else that is, and that only
+    // leaves out what is not implied or not symmetric. Counting needs every solution.
+    if (PatternSymmetries::Ignore != params.pattern_symmetries) {
+        if (params.count_solutions)
+            throw UnsupportedConfiguration{"Pattern symmetries cannot yet be used when counting"};
+        if (params.proof_options)
+            throw UnsupportedConfiguration{"Proof logging cannot yet be used with pattern symmetries"};
+        if (! params.assumptions.empty())
+            throw UnsupportedConfiguration{"Pattern symmetries cannot be used with assumptions, which are not symmetric"};
+        if (! params.pattern_less_constraints.empty() || ! params.target_occur_less_constraints.empty())
+            throw UnsupportedConfiguration{"Pattern symmetries cannot be used with less-constraints"};
+    }
+
     // start by setting up proof logging, if necessary
     shared_ptr<Proof> proof;
     if (params.proof_options) {

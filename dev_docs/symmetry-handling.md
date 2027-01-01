@@ -1,7 +1,8 @@
 # Symmetry handling by refutation order
 
-**Status: mostly a plan. Only the groups (step 1 of the [plan](#plan)) are written, and the search
-does not use them yet.** The ideas have been checked on small
+**Status: partly a plan. Deciding with pattern symmetries is in the solver, behind the hidden
+`--pattern-symmetries` option, without proofs (steps 1 to 3 of the [plan](#plan)). The rest is not
+written, and the effect on real benchmarks has not been measured.** The ideas have been checked on small
 instances by three standalone prototypes (see [Evidence](#evidence)), and nothing has been
 measured inside the solver.
 
@@ -343,9 +344,13 @@ Start with deciding, injective, pattern symmetries, sequential.
 2. **Search.** Apply the rule in `HomomorphismSearcher::restarting_search`, after a value is
    refuted, both by propagation and by search. Domains are `const` there, and values are
    collected before the loop, so deletions need a local copy. Put deleting and skipping behind a
-   hidden option.
+   hidden option. **Done**: `--pattern-symmetries delete` or `skip`, and `--pattern-stabilisers
+   exact` or `generators`. It is not limited to injective, since the argument when deciding does
+   not need that.
 3. **Testing.** Add the options to `option_sweep_test.cc` and `random_homomorphism_test.cc`. Most
-   small random graphs have little symmetry, so add families that do.
+   small random graphs have little symmetry, so add families that do. **Done**. The patterns are
+   made from a random permutation, so that they have it as an automorphism. One test checks that
+   skipping never takes more nodes when the heuristics have no memory.
 4. **Proofs.** Buffered, as above, with nogoods kept derived. Large proofs are fine at this
    stage. Check a dominance step against the real OPB model first. Extend the proof sweep.
 5. **Measuring.** Compare with no symmetry on the usual benchmarks, for time and nodes. Look for

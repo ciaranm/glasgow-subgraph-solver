@@ -57,7 +57,14 @@ namespace gss::innards
         std::map<std::vector<unsigned>, Group> _groups;
         std::map<std::pair<std::vector<unsigned>, unsigned>, std::shared_ptr<const Orbit>> _orbits;
 
+        // If this is not empty, fixing just these vertices leaves only the identity. During a
+        // search, most questions are about vertices that begin with the same few as last time.
+        std::vector<unsigned> _enough_to_fix;
+        const std::shared_ptr<const Orbit> _nothing = std::make_shared<const Orbit>();
+
         auto stabiliser(std::vector<unsigned> fixed) -> Group;
+
+        auto stabiliser_generators(const std::vector<unsigned> & fixed) -> std::vector<Permutation>;
 
     public:
         /// The caches are emptied when they hold this many entries, which costs only time.
