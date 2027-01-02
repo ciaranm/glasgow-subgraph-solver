@@ -55,10 +55,12 @@ namespace gss::innards
     // loopless argument does not apply at all: adjacency in a distance-2 graph means "within
     // distance two", and two such pattern vertices may legitimately share an image in a loopless
     // target -- build_exact_path_graphs sets that graph's diagonal precisely so that propagation
-    // permits it. So this one needs injectivity, although local injectivity is enough: on the
-    // supplemental graphs that actually get built, adjacency implies a common neighbour, which
-    // local injectivity forces apart (issue #91).
-    auto supports_clique_size_constraints_on_supplementals(const HomomorphismParams & params, bool has_loops) -> bool;
+    // permits it. So this one needs injectivity. If neither graph is directed, local injectivity
+    // is enough: on the supplemental graphs that actually get built, adjacency implies a common
+    // neighbour, which local injectivity forces apart (issue #91). If either is, adjacency implies
+    // only a walk from one to the other through a third vertex, which has one of them as a
+    // predecessor and the other as a successor, and those may share an image.
+    auto supports_clique_size_constraints_on_supplementals(const HomomorphismParams & params, bool has_loops, bool directed) -> bool;
 
     // The clique shortcut: replace a clique pattern with a search for k pairwise-adjacent
     // target vertices. Those are distinct, so this is the same counting argument as
