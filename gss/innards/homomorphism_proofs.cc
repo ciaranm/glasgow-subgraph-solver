@@ -1572,7 +1572,7 @@ auto HomomorphismProofs::emit_model(const InputGraph & pattern, const InputGraph
     // declare the projected set (the assignment variables) so the proof's
     // solution count is in terms of the high-level mapping. Symmetries are for deciding, where
     // there is no count, and a witness that permutes these variables could not preserve them.
-    if (PatternSymmetries::Ignore == params.pattern_symmetries)
+    if (Symmetries::Ignore == params.pattern_symmetries && Symmetries::Ignore == params.target_symmetries)
         _proof->emit_preserved_assignment_variables();
     else
         _proof->allow_images();

@@ -97,20 +97,25 @@ namespace gss::innards
         static constexpr unsigned not_ranked = std::numeric_limits<unsigned>::max();
         std::vector<unsigned> _branch_first_ranks, _assign_first_ranks;
 
-        // With pattern symmetries, if there are any. When skipping, for each pattern vertex and
+        // With symmetries, those of each graph, if there are any. When skipping, for each pattern vertex and
         // then each target vertex, how many of the search nodes we are in say not to branch on
         // that.
-        std::unique_ptr<StabiliserOrbits> _pattern_orbits;
-        std::vector<unsigned> _skips, _decided;
+        std::unique_ptr<StabiliserOrbits> _pattern_orbits, _target_orbits;
+        std::vector<unsigned> _skips, _decided_vertices, _decided_values;
         unsigned long long _symmetry_deletions = 0, _symmetry_wipeouts = 0, _symmetry_skipped_branches = 0;
-        std::chrono::nanoseconds _pattern_orbits_time{0};
+        std::chrono::nanoseconds _symmetry_orbits_time{0};
 
-        // The orbit of a vertex about to be branched on again, given the decisions so far.
-        auto pattern_orbit(const HomomorphismAssignments & assignments, unsigned branch_v) -> std::shared_ptr<const StabiliserOrbits::Orbit>;
+        // The other members of the orbits of a branching vertex, and of the value it has just been
+        // refuted for, under the automorphisms that fix what is in the decisions. Every one of the
+        // vertices taking any one of the values is refuted too.
+        struct SymmetricImages
+        {
+            std::shared_ptr<const StabiliserOrbits::Orbit> vertices, values;
+        };
+        auto images_of_refuted(const HomomorphismAssignments & assignments, unsigned branch_v, unsigned value) -> SymmetricImages;
 
-        // Derive that nothing else in that orbit, as just found, takes this value, once the
-        // branching vertex taking it has been refuted.
-        auto prove_symmetries_of_refuted(const HomomorphismAssignments & assignments, const Domains & domains,
+        // Derive that, for the images that were just found.
+        auto prove_images_of_refuted(const HomomorphismAssignments & assignments, const Domains & domains,
             unsigned branch_v, unsigned value) -> void;
 
         auto bump_pair_weight(unsigned v, unsigned w) -> void;

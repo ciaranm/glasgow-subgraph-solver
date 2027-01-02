@@ -5,6 +5,7 @@
 #include <gss/sip_decomposer.hh>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1105,20 +1106,41 @@ namespace
 
     struct SymmetryOptions
     {
-        PatternSymmetries pattern_symmetries;
-        bool exact;
+        Symmetries how;
+        bool of_pattern, of_target, exact;
     };
 
     constexpr SymmetryOptions all_symmetry_options[] = {
-        {PatternSymmetries::Delete, true},
-        {PatternSymmetries::Delete, false},
-        {PatternSymmetries::Skip, true},
-        {PatternSymmetries::Skip, false}};
+        {Symmetries::Delete, true, false, true},
+        {Symmetries::Delete, true, false, false},
+        {Symmetries::Delete, false, true, true},
+        {Symmetries::Delete, false, true, false},
+        {Symmetries::Delete, true, true, true},
+        {Symmetries::Delete, true, true, false},
+        {Symmetries::Skip, true, false, true},
+        {Symmetries::Skip, true, false, false},
+        {Symmetries::Skip, false, true, true},
+        {Symmetries::Skip, false, true, false},
+        {Symmetries::Skip, true, true, true},
+        {Symmetries::Skip, true, true, false}};
+
+    auto use_symmetries(HomomorphismParams & params, const SymmetryOptions & symmetry) -> void
+    {
+        params.pattern_symmetries = symmetry.of_pattern ? symmetry.how : Symmetries::Ignore;
+        params.target_symmetries = symmetry.of_target ? symmetry.how : Symmetries::Ignore;
+        params.exact_pattern_stabilisers = params.exact_target_stabilisers = symmetry.exact;
+    }
+
+    auto describe(const SymmetryOptions & symmetry) -> string
+    {
+        return string{symmetry.how == Symmetries::Delete ? "delete" : "skip"} + (symmetry.of_pattern ? " pattern" : "") +
+            (symmetry.of_target ? " target" : "") + (symmetry.exact ? " exact" : " generators");
+    }
 }
 
 // Everything that symmetry deletes is implied, so it should be right for every kind of
 // injectivity, and with every other option that affects the search.
-TEST_CASE("random instances: deciding with pattern symmetries matches the brute-force oracle")
+TEST_CASE("random instances: deciding with symmetries matches the brute-force oracle")
 {
     mt19937 rng{0x5eed};
     unsigned long long deletions = 0, skips = 0, unsatisfiable_with_symmetry = 0, satisfiable_with_symmetry = 0;
@@ -1128,7 +1150,7 @@ TEST_CASE("random instances: deciding with pattern symmetries matches the brute-
             int np = 2 + int(rng() % 3); // 2..4
             int nt = 2 + int(rng() % 4); // 2..5
             auto pattern = random_symmetric_graph(random_permutation(np, rng), (rng() % 100) / 100.0, 0.3, family, rng);
-            auto target = random_graph(nt, (rng() % 100) / 100.0, 0.5, family, rng);
+            auto target = random_symmetric_graph(random_permutation(nt, rng), (rng() % 100) / 100.0, 0.5, family, rng);
 
             for (auto injectivity : {Injectivity::Injective, Injectivity::LocallyInjective, Injectivity::NonInjective}) {
                 for (bool induced : {false, true}) {
@@ -1141,11 +1163,10 @@ TEST_CASE("random instances: deciding with pattern symmetries matches the brute-
                             auto options = randomise_search(params, rng);
                             // a clique pattern should be searched for too, not handed to the clique solver
                             params.clique_detection = false;
-                            params.pattern_symmetries = symmetry.pattern_symmetries;
-                            params.exact_pattern_stabilisers = symmetry.exact;
+                            use_symmetries(params, symmetry);
                             INFO("family " << family.name() << ", iteration " << iter
                                            << ", induced=" << induced << ", injectivity=" << int(injectivity)
-                                           << ", symmetries=" << int(symmetry.pattern_symmetries) << ", exact=" << symmetry.exact
+                                           << ", symmetries=" << describe(symmetry)
                                            << ", options:" << options
                                            << "\n  pattern:" << describe(pattern)
                                            << "\n  target:" << describe(target)
@@ -1156,7 +1177,7 @@ TEST_CASE("random instances: deciding with pattern symmetries matches the brute-
                             CHECK((result.mapping.empty() || expected.contains(result.mapping)));
 
                             auto used = stat(result, "symmetry_deletions") + stat(result, "symmetry_wipeouts") + stat(result, "symmetry_skipped_branches");
-                            (symmetry.pattern_symmetries == PatternSymmetries::Delete ? deletions : skips) += used;
+                            (symmetry.how == Symmetries::Delete ? deletions : skips) += used;
                             if (used)
                                 ++(expected.empty() ? unsatisfiable_with_symmetry : satisfiable_with_symmetry);
                         }
@@ -1176,7 +1197,7 @@ TEST_CASE("random instances: deciding with pattern symmetries matches the brute-
 // Larger instances, where symmetry does more, compared with the solver without it. When what a
 // search node does depends only on that node, skipping leaves a subtree of the search tree
 // without symmetry, so it cannot be larger.
-TEST_CASE("random instances: pattern symmetries on larger instances, and skipping is never worse")
+TEST_CASE("random instances: symmetries on larger instances, and skipping is never worse")
 {
     mt19937 rng{0x5eed};
     unsigned long long nodes_without = 0, nodes_skipping = 0, nodes_deleting = 0, fewer = 0, unsatisfiable = 0;
@@ -1189,18 +1210,20 @@ TEST_CASE("random instances: pattern symmetries on larger instances, and skippin
             double pattern_density = (0.3 + (rng() % 50) / 100.0) / (1 + constrained);
             double target_density = 0.3 + 0.1 * constrained + (rng() % 30) / 100.0;
             auto pattern = random_symmetric_graph(random_permutation(6 + int(rng() % 4), rng), pattern_density, 0.1, family, rng);
-            auto target = random_graph(12 + int(rng() % 6), target_density, 0.4, family, rng);
+            int target_size = 12 + int(rng() % 6);
+            auto target = (rng() % 2) ? random_graph(target_size, target_density, 0.4, family, rng)
+                                      : random_symmetric_graph(random_permutation(target_size, rng), target_density, 0.4, family, rng);
             bool induced = rng() % 2, no_supplementals = 0 != rng() % 4;
             auto injectivity = std::array{Injectivity::Injective, Injectivity::Injective, Injectivity::LocallyInjective, Injectivity::NonInjective}[rng() % 4];
 
-            auto solve = [&](PatternSymmetries symmetries, bool exact, unsigned threads) {
+            auto solve = [&](const SymmetryOptions * symmetry, unsigned threads) {
                 auto params = make_params(injectivity, induced);
                 params.clique_detection = false;
                 params.no_supplementals = no_supplementals;
                 params.no_nds = no_supplementals;
                 params.value_ordering_heuristic = ValueOrdering::None;
-                params.pattern_symmetries = symmetries;
-                params.exact_pattern_stabilisers = exact;
+                if (symmetry)
+                    use_symmetries(params, *symmetry);
                 if (1 != threads) {
                     params.n_threads = threads;
                     params.restarts_schedule = make_unique<GeometricRestartsSchedule>(2.0, 1.5);
@@ -1217,25 +1240,25 @@ TEST_CASE("random instances: pattern symmetries on larger instances, and skippin
                            << ", injectivity=" << int(injectivity) << ", no_supplementals=" << no_supplementals
                            << "\n  pattern:" << describe(pattern)
                            << "\n  target:" << describe(target));
-            auto without = solve(PatternSymmetries::Ignore, true, 1);
+            auto without = solve(nullptr, 1);
             unsatisfiable += without.mapping.empty();
             nodes_without += without.nodes;
             for (auto & symmetry : all_symmetry_options) {
-                INFO("symmetries=" << int(symmetry.pattern_symmetries) << ", exact=" << symmetry.exact);
-                auto with = solve(symmetry.pattern_symmetries, symmetry.exact, 1);
+                INFO("symmetries=" << describe(symmetry));
+                auto with = solve(&symmetry, 1);
                 CHECK(with.mapping.empty() == without.mapping.empty());
-                if (PatternSymmetries::Skip == symmetry.pattern_symmetries) {
+                if (Symmetries::Skip == symmetry.how) {
                     CHECK(with.nodes <= without.nodes);
                     CHECK(with.propagations <= without.propagations);
                     // the first solution found is not one that is skipped
                     CHECK(with.mapping == without.mapping);
                 }
-                if (symmetry.exact) {
-                    (PatternSymmetries::Skip == symmetry.pattern_symmetries ? nodes_skipping : nodes_deleting) += with.nodes;
+                if (symmetry.exact && symmetry.of_pattern && symmetry.of_target) {
+                    (Symmetries::Skip == symmetry.how ? nodes_skipping : nodes_deleting) += with.nodes;
                     fewer += with.nodes < without.nodes;
                 }
                 if (0 == iter % 20)
-                    CHECK(solve(symmetry.pattern_symmetries, symmetry.exact, 3).mapping.empty() == without.mapping.empty());
+                    CHECK(solve(&symmetry, 3).mapping.empty() == without.mapping.empty());
             }
         }
     }
@@ -1248,7 +1271,7 @@ TEST_CASE("random instances: pattern symmetries on larger instances, and skippin
     CHECK(nodes_deleting < nodes_without);
 }
 
-TEST_CASE("pattern symmetries refuse what they cannot be used with")
+TEST_CASE("symmetries refuse what they cannot be used with")
 {
     InputGraph pattern{3, false, false}, target{4, false, false};
     pattern.add_edge(0, 1);
@@ -1256,11 +1279,16 @@ TEST_CASE("pattern symmetries refuse what they cannot be used with")
     target.add_edge(0, 1);
     target.add_edge(1, 2);
 
+    bool of_target = GENERATE(false, true);
     auto with_symmetries = [&] {
         auto params = make_params(Injectivity::Injective, false);
-        params.pattern_symmetries = PatternSymmetries::Delete;
+        (of_target ? params.target_symmetries : params.pattern_symmetries) = Symmetries::Delete;
         return params;
     };
+
+    auto different = with_symmetries();
+    (of_target ? different.pattern_symmetries : different.target_symmetries) = Symmetries::Skip;
+    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, different), UnsupportedConfiguration);
 
     auto plain = with_symmetries();
     CHECK(! solve_homomorphism_problem(pattern, target, plain).mapping.empty());

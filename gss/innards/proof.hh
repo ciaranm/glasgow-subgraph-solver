@@ -140,8 +140,10 @@ namespace gss::innards
         auto refuted(const std::vector<std::pair<int, int>> & decisions) -> int;
 
         // Exclude the image of something refuted, as the nogood for the images of its decisions.
-        // The permutation is of the pattern vertices, and has to preserve the model.
-        auto exclude_image(int refuted, const std::vector<std::pair<int, int>> & decisions, const std::vector<unsigned> & permutation) -> void;
+        // The permutations are of the pattern and the target vertices, and have to preserve the
+        // model. Either can be null, for the identity.
+        auto exclude_image(int refuted, const std::vector<std::pair<int, int>> & decisions,
+            const std::vector<unsigned> * pattern_permutation, const std::vector<unsigned> * target_permutation) -> void;
 
         // Writes a checked deletion that opens a subproof, "del ... : : subproof". VeriPB
         // gives the subproof's negated goal the next constraint number, which this returns,

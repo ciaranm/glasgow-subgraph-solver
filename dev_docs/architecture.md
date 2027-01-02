@@ -71,7 +71,7 @@ homomorphism variants are all configurations of it.
   left out of the plan. `build_supplemental_graphs()` and
   `tighten_domains_with_supplementals()` are split out so staged solving can defer them past a first
   search round. Clique-size constraints live in `innards/clique_size_constraints.{hh,cc}`.
-- **Pattern symmetries** (`innards/automorphisms.{hh,cc}`, `innards/permutation_group.{hh,cc}`) finds
+- **Pattern and target symmetries** (`innards/automorphisms.{hh,cc}`, `innards/permutation_group.{hh,cc}`) finds
   an `InputGraph`'s automorphisms, and orbits under those that fix some of the vertices. Only
   `automorphisms.cc` includes dejavu, and every generator it gives is checked against the graph. See
   [symmetry-handling.md](symmetry-handling.md). `innards/refutation_order.{hh,cc}` writes the order

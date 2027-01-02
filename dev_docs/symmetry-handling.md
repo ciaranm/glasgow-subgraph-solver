@@ -1,8 +1,10 @@
 # Symmetry handling by refutation order
 
-**Status: partly a plan. Deciding with pattern symmetries is in the solver, with proofs, behind the
-hidden `--pattern-symmetries` option (steps 1 to 4 of the [plan](#plan)). It has been measured on the
-usual benchmarks (see [Measurements](#measurements)). The rest is not written.** The ideas were first
+**Status: partly a plan. Deciding with pattern symmetries, target symmetries, or both is in the
+solver, with proofs, behind the hidden `--pattern-symmetries` and `--target-symmetries` options (steps
+1 to 4 of the [plan](#plan), and target symmetries from step 8). Pattern symmetries have been measured
+on the usual benchmarks, and target symmetries only on a small sample (see
+[Measurements](#measurements)). Counting is not written.** The ideas were first
 checked on small instances by three standalone prototypes (see [Evidence](#evidence)).
 
 The aim is symmetry handling that is safe enough to be on by default, and that can be proof
@@ -315,6 +317,13 @@ Schreier structure as the variable order changes. For deciding there is a nearly
 alternative, which is sound because any subgroup is: keep only the generators that fix every
 decided vertex, and take the orbit under those. Measure it against the exact orbit.
 
+**For targets, that alternative is the default**, and for patterns the exact stabiliser is. Of the
+2,230 distinct targets in the usual benchmarks, 1,210 have a non-trivial automorphism. Many of those
+have thousands of vertices and hundreds of generators, each moving only a few vertices. Building the
+exact group took over a second for some, and did not finish in 15 s for 23 of them, and the solver's
+timeout does not interrupt it. So the generators are stored by what they move, which makes an orbit
+cheap enough not to be cached.
+
 dejavu is randomised and can miss symmetries. That is harmless for deciding, and proofs check
 each permutation used. It is harmless for counting as well, as long as the multiplier is for the
 group that was used (see [A smaller group](#a-smaller-group)). What counting cannot have is a
@@ -352,7 +361,8 @@ Start with deciding, injective, pattern symmetries, sequential.
    deterministic one that counting needs.
 2. **Search.** Apply the rule in `HomomorphismSearcher::restarting_search`, after a value is
    refuted, both by propagation and by search. Domains are `const` there, and values are
-   collected before the loop, so deletions need a local copy. Put deleting and skipping behind a
+   collected before the loop, so deletions need a local copy. Target symmetries also delete from the
+   branching vertex itself, so a value has to be looked at again when its turn comes. Put deleting and skipping behind a
    hidden option. **Done**: `--pattern-symmetries delete` or `skip`, and `--pattern-stabilisers
    exact` or `generators`. It is not limited to injective, since the argument when deciding does
    not need that.
@@ -371,7 +381,9 @@ Start with deciding, injective, pattern symmetries, sequential.
 7. **Then**, if it is worth it, the VeriPB extension, so that proofs are small and can be
    streamed.
 8. **Later**, in no fixed order: counting with pattern symmetries and its proofs, target
-   symmetries, both with weights, and images of nogoods at restarts.
+   symmetries, both with weights, and images of nogoods at restarts. **Target symmetries, and both
+   together, are done for deciding**, as `--target-symmetries` and `--target-stabilisers`. If both are
+   used, they have to either both delete or both skip.
 
 ## Measurements
 
@@ -391,6 +403,22 @@ slowdowns are all satisfiable, and with other heuristic seeds are no worse than 
 On the other 6,523 instances, the search is the same, and looking for automorphisms takes 0.24 ms at
 the median and 23 ms at most.
 
+**Target symmetries** have only had a quick look: 475 instances with a symmetric target that are not
+instant (up to 100 from each family), a 10 s limit, and one run each, so small differences mean
+nothing. Times and nodes are geometric means over what both solved.
+
+| | Solved | Unsatisfiable: time, nodes | Satisfiable: time, nodes |
+|---|---|---|---|
+| pattern, exact | +6, -3 | 0.92, 0.85 | 0.92, 0.82 |
+| target, generators | +11, -2 | 1.05, 0.82 | 1.04, 0.95 |
+| both | +18, -2 | 0.97, 0.69 | 1.04, 0.85 |
+| target, exact | +10, -22 | 1.30, 0.78 | 1.18, 0.91 |
+
+The gain is nearly all in `largerGraphs`, where target symmetries take refuting to 0.45 of the nodes, and
+much of that is from a few targets. Elsewhere, looking for the target's automorphisms can cost more than
+it saves: it takes 5 ms at the median and 0.7 s at most, on instances that are often solved in less. For
+exact stabilisers, one instance was still running after 60 s, which is the group being built.
+
 **Proofs**, on about 41,500 random proofs that excluded an image, over every kind of injectivity,
 induced, directed, loops, filters, restarts and staging: all were verified but one, which is an induced
 refutation of equal size on directed graphs, and fails without symmetries too (see
@@ -398,7 +426,14 @@ refutation of equal size on directed graphs, and fails without symmetries too (s
 rejected with the identity as the witness. On one proof, `cake_pb` agreed with VeriPB about the
 identity for each of its 226 steps.
 
-Making the orbits ignore all but the first decision, which is unsound, left every hand-built answer
+With target symmetries as well, of 18,529 more random proofs that excluded an image, 14,559 of them using
+the target's or both, none was rejected, and nor was the 3.1 GB proof for a benchmark instance
+(largerGraphs-g7-g74, with pattern symmetries), which took 27 minutes to check. Of 1,123 steps that
+`rup` could not replace, all were rejected with the identity as the witness. Ignoring all but the first
+decision for target orbits gave wrong answers in `random_homomorphism_test.cc`, and 17 failures in the
+proof sweep.
+
+Making the pattern's orbits ignore all but the first decision, which is unsound, left every hand-built answer
 right, but 27 of the 720 proofs in the sweep were rejected.
 
 Whether a proof is larger or smaller with symmetry depends on how much of the search goes away. For

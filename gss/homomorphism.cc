@@ -999,13 +999,16 @@ auto gss::solve_homomorphism_problem(
 
     // What symmetry deletes is implied, so it goes with anything else that is, and that only
     // leaves out what is not implied or not symmetric. Counting needs every solution.
-    if (PatternSymmetries::Ignore != params.pattern_symmetries) {
+    if (Symmetries::Ignore != params.pattern_symmetries || Symmetries::Ignore != params.target_symmetries) {
         if (params.count_solutions)
-            throw UnsupportedConfiguration{"Pattern symmetries cannot yet be used when counting"};
+            throw UnsupportedConfiguration{"Symmetries cannot yet be used when counting"};
+        if (Symmetries::Ignore != params.pattern_symmetries && Symmetries::Ignore != params.target_symmetries &&
+            params.pattern_symmetries != params.target_symmetries)
+            throw UnsupportedConfiguration{"Pattern and target symmetries cannot be used in different ways"};
         if (! params.assumptions.empty())
-            throw UnsupportedConfiguration{"Pattern symmetries cannot be used with assumptions, which are not symmetric"};
+            throw UnsupportedConfiguration{"Symmetries cannot be used with assumptions, which are not symmetric"};
         if (! params.pattern_less_constraints.empty() || ! params.target_occur_less_constraints.empty())
-            throw UnsupportedConfiguration{"Pattern symmetries cannot be used with less-constraints"};
+            throw UnsupportedConfiguration{"Symmetries cannot be used with less-constraints"};
     }
 
     // start by setting up proof logging, if necessary

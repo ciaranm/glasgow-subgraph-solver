@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -208,12 +209,49 @@ auto gss::innards::automorphism_generators(const InputGraph & graph) -> vector<P
 }
 
 StabiliserOrbits::StabiliserOrbits(unsigned degree, vector<Permutation> generators, Stabilisers stabilisers, std::size_t cache_limit) :
+    _degree(degree),
     _stabilisers(stabilisers),
-    _cache_limit(cache_limit),
-    _generators(move(generators))
+    _cache_limit(cache_limit)
 {
-    if (Stabilisers::Exact == _stabilisers)
-        _group = make_shared<const PermutationGroup>(degree, _generators);
+    if (Stabilisers::Exact == _stabilisers) {
+        _generators = move(generators);
+        return;
+    }
+
+    _moves_by_generator.resize(generators.size());
+    _moves_by_vertex.resize(degree);
+    _generator_stamps.resize(generators.size(), 0);
+    _vertex_stamps.resize(degree, 0);
+    for (unsigned g = 0; g < generators.size(); ++g)
+        for (unsigned v = 0; v < degree; ++v)
+            if (auto to = generators[g].at(v); to != v) {
+                _moves_by_generator[g].emplace_back(v, to);
+                _moves_by_vertex[v].emplace_back(g, to);
+            }
+}
+
+auto StabiliserOrbits::reach(const vector<unsigned> & fixed, unsigned vertex) -> vector<Reached>
+{
+    if (0 == ++_stamp) {
+        std::fill(_generator_stamps.begin(), _generator_stamps.end(), 0);
+        std::fill(_vertex_stamps.begin(), _vertex_stamps.end(), 0);
+        _stamp = 1;
+    }
+
+    // mark the generators we cannot use, and the vertices we have seen
+    for (auto & f : fixed)
+        for (auto & [g, _] : _moves_by_vertex[f])
+            _generator_stamps[g] = _stamp;
+
+    vector<Reached> result{{vertex, 0, 0}};
+    _vertex_stamps[vertex] = _stamp;
+    for (unsigned i = 0; i < result.size(); ++i)
+        for (auto & [g, to] : _moves_by_vertex[result[i].vertex])
+            if (_generator_stamps[g] != _stamp && _vertex_stamps[to] != _stamp) {
+                _vertex_stamps[to] = _stamp;
+                result.push_back({to, i, g});
+            }
+    return result;
 }
 
 template <typename Cache_>
@@ -228,6 +266,8 @@ auto StabiliserOrbits::make_room(Cache_ & cache, std::size_t & bytes, std::size_
 
 auto StabiliserOrbits::stabiliser(vector<unsigned> fixed) -> Group
 {
+    if (! _group)
+        _group = make_shared<const PermutationGroup>(_degree, _generators);
     if (fixed.empty())
         return _group;
 
@@ -249,20 +289,18 @@ auto StabiliserOrbits::stabiliser(vector<unsigned> fixed) -> Group
     return result;
 }
 
-auto StabiliserOrbits::stabiliser_generators(const vector<unsigned> & fixed) -> vector<Permutation>
-{
-    if (Stabilisers::Exact == _stabilisers)
-        return stabiliser(fixed)->generators();
-
-    vector<Permutation> result;
-    for (auto & g : _generators)
-        if (std::all_of(fixed.begin(), fixed.end(), [&](unsigned f) { return g[f] == f; }))
-            result.push_back(g);
-    return result;
-}
-
 auto StabiliserOrbits::orbit(const vector<unsigned> & fixed, unsigned vertex) -> shared_ptr<const Orbit>
 {
+    if (Stabilisers::FixingGenerators == _stabilisers) {
+        auto reached = reach(fixed, vertex);
+        if (1 == reached.size())
+            return _nothing;
+        auto result = make_shared<Orbit>();
+        for (unsigned i = 1; i < reached.size(); ++i)
+            result->push_back(reached[i].vertex);
+        return result;
+    }
+
     if (! _enough_to_fix.empty() && fixed.size() >= _enough_to_fix.size() && std::equal(_enough_to_fix.begin(), _enough_to_fix.end(), fixed.begin()))
         return _nothing;
 
@@ -271,14 +309,14 @@ auto StabiliserOrbits::orbit(const vector<unsigned> & fixed, unsigned vertex) ->
     if (auto it = _orbits.find(key); it != _orbits.end())
         return it->second;
 
-    auto generators = stabiliser_generators(fixed);
+    auto generators = stabiliser(fixed)->generators();
     if (generators.empty()) {
         // Do not put this in the cache: it is quicker to recognise by how the vertices begin.
         _enough_to_fix = fixed;
         while (! _enough_to_fix.empty()) {
             auto fewer = _enough_to_fix;
             fewer.pop_back();
-            if (! stabiliser_generators(fewer).empty())
+            if (! stabiliser(fewer)->trivial())
                 break;
             _enough_to_fix = move(fewer);
         }
@@ -286,7 +324,7 @@ auto StabiliserOrbits::orbit(const vector<unsigned> & fixed, unsigned vertex) ->
     }
 
     auto result = make_shared<Orbit>();
-    vector<bool> seen(generators[0].size(), false);
+    vector<bool> seen(_degree, false);
     seen[vertex] = true;
     result->push_back(vertex);
     for (std::size_t i = 0; i < result->size(); ++i)
@@ -305,5 +343,25 @@ auto StabiliserOrbits::orbit(const vector<unsigned> & fixed, unsigned vertex) ->
 
 auto StabiliserOrbits::orbit_with_representatives(const vector<unsigned> & fixed, unsigned vertex) -> vector<pair<unsigned, Permutation>>
 {
-    return gss::innards::orbit_with_representatives(stabiliser_generators(fixed), vertex);
+    if (Stabilisers::Exact == _stabilisers)
+        return gss::innards::orbit_with_representatives(stabiliser(fixed)->generators(), vertex);
+
+    auto reached = reach(fixed, vertex);
+    vector<pair<unsigned, Permutation>> result;
+    Permutation generator(_degree);
+    std::iota(generator.begin(), generator.end(), 0u);
+    result.emplace_back(vertex, generator);
+    for (unsigned i = 1; i < reached.size(); ++i) {
+        auto & moves = _moves_by_generator[reached[i].by];
+        for (auto & [v, to] : moves)
+            generator[v] = to;
+        auto representative = result[reached[i].from].second;
+        for (auto & r : representative)
+            r = generator[r];
+        for (auto & [v, _] : moves)
+            generator[v] = v;
+        result.emplace_back(reached[i].vertex, move(representative));
+    }
+    result.erase(result.begin());
+    return result;
 }

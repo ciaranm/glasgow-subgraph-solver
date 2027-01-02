@@ -23,7 +23,7 @@ $ veripb NAME.opb NAME.pbp
 ```
 
 The model also declares a `preserved:` set — the assignment variables — unless
-`--pattern-symmetries` is used, so the proof's solution count is in terms of the high-level mapping rather
+`--pattern-symmetries` or `--target-symmetries` is used, so the proof's solution count is in terms of the high-level mapping rather
 than any auxiliary encoding variables.
 
 Useful companion flags:
@@ -52,7 +52,7 @@ tagged formula that `count_statement --opb` writes for the statement. See
 VeriPB has no conclusion that says how some of the solutions were picked. The solver does check
 each solution in the sample against the graphs, as it does any other.
 
-`--pattern-symmetries` derives its deletions with the dominance rule, which makes its proofs
+`--pattern-symmetries` and `--target-symmetries` derive their deletions with the dominance rule, which makes the proofs
 different in four ways. See [symmetry-handling.md](symmetry-handling.md#proofs).
 
 - The steps go to `NAME.pbp.steps` first, and `NAME.pbp` is only written at the end, because it

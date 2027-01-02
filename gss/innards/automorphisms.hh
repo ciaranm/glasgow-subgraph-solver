@@ -45,11 +45,28 @@ namespace gss::innards
     private:
         using Group = std::shared_ptr<const PermutationGroup>;
 
+        unsigned _degree;
         Stabilisers _stabilisers;
         std::size_t _cache_limit, _groups_bytes = 0, _orbits_bytes = 0;
-        std::vector<Permutation> _generators;
 
-        // Only if we are being exact.
+        // If we are not being exact, only what each generator moves, both by generator and by what
+        // is moved, because most move very little of a large graph. An orbit is then quick enough
+        // to find that it is not worth keeping. Something is marked if its stamp is the current one.
+        std::vector<std::vector<std::pair<unsigned, unsigned>>> _moves_by_generator, _moves_by_vertex;
+        std::vector<unsigned> _generator_stamps, _vertex_stamps;
+        unsigned _stamp = 0;
+
+        // The members of an orbit, beginning with the vertex itself, each with the position of the
+        // one it was reached from, and by which generator.
+        struct Reached
+        {
+            unsigned vertex, from, by;
+        };
+        auto reach(const std::vector<unsigned> & fixed, unsigned vertex) -> std::vector<Reached>;
+
+        // The rest is only if we are being exact. The group is made from the generators when it is
+        // first needed, which for a large graph can take a long time.
+        std::vector<Permutation> _generators;
         Group _group;
 
         // By the fixed vertices, in increasing order, and for orbits, then the vertex.
@@ -66,10 +83,8 @@ namespace gss::innards
 
         auto stabiliser(std::vector<unsigned> fixed) -> Group;
 
-        auto stabiliser_generators(const std::vector<unsigned> & fixed) -> std::vector<Permutation>;
-
     public:
-        /// Each of the two caches is emptied when it would hold more than about this many bytes,
+        /// Each of the two caches used when exact is emptied when it would hold more than about this many bytes,
         /// which costs only time.
         StabiliserOrbits(unsigned degree, std::vector<Permutation> generators, Stabilisers stabilisers, std::size_t cache_limit = 1 << 28);
 

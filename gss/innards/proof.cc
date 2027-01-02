@@ -294,14 +294,21 @@ auto Proof::refuted(const vector<pair<int, int>> & decisions) -> int
     return cube;
 }
 
-auto Proof::exclude_image(int refuted, const vector<pair<int, int>> & decisions, const vector<unsigned> & permutation) -> void
+auto Proof::exclude_image(int refuted, const vector<pair<int, int>> & decisions,
+    const vector<unsigned> * pattern_permutation, const vector<unsigned> * target_permutation) -> void
 {
     string constraint, witness;
     for (auto & [var, val] : decisions)
         constraint += "1 ~x" + _imp->variable_mappings.at(pair{var, val}) + " ";
-    for (auto & [vertices, name] : _imp->variable_mappings)
-        if (auto to = permutation.at(vertices.first); to != vertices.first)
-            witness += "x" + name + " -> x" + _imp->variable_mappings.at(pair{long(to), vertices.second}) + " ";
+    for (auto & [vertices, name] : _imp->variable_mappings) {
+        auto to = vertices;
+        if (pattern_permutation)
+            to.first = pattern_permutation->at(vertices.first);
+        if (target_permutation)
+            to.second = target_permutation->at(vertices.second);
+        if (to != vertices)
+            witness += "x" + name + " -> x" + _imp->variable_mappings.at(to) + " ";
+    }
     emit_proof_line(_imp->refutation_order->line_for_image(refuted, constraint + ">= 1", witness));
 }
 

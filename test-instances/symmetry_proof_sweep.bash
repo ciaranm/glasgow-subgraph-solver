@@ -1,6 +1,7 @@
 #!/bin/bash
-# Check proofs that use pattern symmetries (see "Proofs" in dev_docs/symmetry-handling.md): on
-# hand-built instances with known answers, and on random ones whose pattern has a symmetry.
+# Check proofs that use the symmetries of the pattern, the target, or both (see "Proofs" in
+# dev_docs/symmetry-handling.md): on hand-built instances with known answers, and on random ones
+# where at least the graph whose symmetries are used has one.
 #
 # A small instance can often be refuted without any of its dominance steps, so that they verify
 # says little. So each hand-built instance that is marked as needing them is also checked with
@@ -79,32 +80,47 @@ petersen() { # with this between the ends of each edge, where "<" is ">" the oth
     done
 }
 
-# hand_built <name> <expected status> <needs dominance: yes, or -> <options>, with the graphs in
-# ${workdir}/p.csv and t.csv
+# symmetry_options <pattern, target or both> <delete or skip> <exact or generators>
+symmetry_options() {
+    local graph
+    for graph in pattern target; do
+        if [ "$1" = "${graph}" ] || [ "$1" = "both" ]; then
+            echo "--${graph}-symmetries $2 --${graph}-stabilisers $3"
+        fi
+    done | tr '\n' ' '
+}
+
+# hand_built <name> <expected status> <needs dominance: yes, or -> <options> [<whose symmetries>...],
+# with the graphs in ${workdir}/p.csv and t.csv. If it does not say whose, each and both.
 hand_built() {
-    local name="$1" expected="$2" needs="$3" opts="$4" symmetries stabilisers
-    for symmetries in delete skip; do
-        for stabilisers in exact generators; do
-            check "${name}_${symmetries}_${stabilisers}" "${workdir}/p.csv" "${workdir}/t.csv" \
-                "--no-supplementals --no-nds --pattern-symmetries ${symmetries} --pattern-stabilisers ${stabilisers} ${opts}"
-            if [ "${status}" != "${expected}" ]; then
-                echo "${name}: expected ${expected}, got ${status}" 1>&2
-                fails=$((fails + 1))
-            fi
-            if [ "${images}" -eq 0 ]; then
-                echo "${name}: no image was excluded, so this tests nothing" 1>&2
-                fails=$((fails + 1))
-            fi
-            if [ "${needs}" = "yes" ]; then
-                sed -e '/^dom /{s/^dom/rup/;s/ : .*$/ ;/}' "${proof}.pbp" > "${proof}.rup.pbp"
-                sed -E '/^dom /s/ x[^ ]+ -> x[^ ]+//g' "${proof}.pbp" > "${proof}.identity.pbp"
-                for damaged in rup identity; do
-                    if verifies "${proof}.opb" "${proof}.${damaged}.pbp"; then
-                        echo "${name}: still verifies with ${damaged} in place of its witnesses" 1>&2
-                        fails=$((fails + 1))
-                    fi
-                done
-            fi
+    local name="$1" expected="$2" needs="$3" opts="$4" symmetries stabilisers whose
+    shift 4
+    [ "$#" -eq 0 ] && set -- pattern target both
+    for whose in "$@"; do
+        for symmetries in delete skip; do
+            for stabilisers in exact generators; do
+                check "${name}_${whose}_${symmetries}_${stabilisers}" "${workdir}/p.csv" "${workdir}/t.csv" \
+                    "--no-supplementals --no-nds $(symmetry_options "${whose}" "${symmetries}" "${stabilisers}") ${opts}"
+                local which="${name}, ${whose} ${symmetries} ${stabilisers}"
+                if [ "${status}" != "${expected}" ]; then
+                    echo "${which}: expected ${expected}, got ${status}" 1>&2
+                    fails=$((fails + 1))
+                fi
+                if [ "${images}" -eq 0 ]; then
+                    echo "${which}: no image was excluded, so this tests nothing" 1>&2
+                    fails=$((fails + 1))
+                fi
+                if [ "${needs}" = "yes" ]; then
+                    sed -e '/^dom /{s/^dom/rup/;s/ : .*$/ ;/}' "${proof}.pbp" > "${proof}.rup.pbp"
+                    sed -E '/^dom /s/ x[^ ]+ -> x[^ ]+//g' "${proof}.pbp" > "${proof}.identity.pbp"
+                    for damaged in rup identity; do
+                        if verifies "${proof}.opb" "${proof}.${damaged}.pbp"; then
+                            echo "${which}: still verifies with ${damaged} in place of its witnesses" 1>&2
+                            fails=$((fails + 1))
+                        fi
+                    done
+                fi
+            done
         done
     done
 }
@@ -147,12 +163,17 @@ hand_built star_of_paths false yes ""
 complete_bipartite 4 8 > "${workdir}/t.csv"
 hand_built star_of_paths_satisfiable true - ""
 
+# only the target has symmetries: a seven-cycle again, with a tail of one vertex beside one of two
+(cycle 7 ,; echo c0,x; echo c1,y; echo y,z) > "${workdir}/p.csv"
+petersen , > "${workdir}/t.csv"
+hand_built tailed_seven_cycle false yes "" target both
+
 # independent sets, induced
 isolated 4 > "${workdir}/p.csv"
 cycle 7 , > "${workdir}/t.csv"
 hand_built independent_set false yes "--induced"
 
-# --- Random instances, with a symmetric pattern ---
+# --- Random instances ---
 
 for family in "" "--loops 0.3" "--directed" "--directed --loops 0.3"; do
     density=0.35
@@ -164,7 +185,7 @@ for family in "" "--loops 0.3" "--directed" "--directed --loops 0.3"; do
         "${crg}" --symmetric --seed "${seed}" ${family} 6 "${density}" > "${pat}"
         # the target is larger, since some equal-size induced directed refutations are not proved
         # shellcheck disable=SC2086
-        "${crg}" --seed "$((seed + 100))" ${family} 9 0.5 > "${tgt}"
+        "${crg}" --symmetric --seed "$((seed + 100))" ${family} 9 0.5 > "${tgt}"
         for opts in "" "--induced" "--locally-injective" "--noninjective" "--locally-injective --induced" \
                 "--no-supplementals --no-nds" "--no-supplementals --no-nds --induced" "--distance3 --cliques" \
                 "--no-supplementals --no-nds --noninjective --induced" \
@@ -176,7 +197,10 @@ for family in "" "--loops 0.3" "--directed" "--directed --loops 0.3"; do
             stabilisers=exact
             [ $(((checked + seed) % 3)) -eq 0 ] && symmetries=skip
             [ $(((checked + seed) % 2)) -eq 0 ] && stabilisers=generators
-            check "random" "${pat}" "${tgt}" "${opts} --pattern-symmetries ${symmetries} --pattern-stabilisers ${stabilisers}"
+            whose=pattern
+            [ $(((checked / 2) % 3)) -eq 0 ] && whose=target
+            [ $(((checked / 2) % 3)) -eq 1 ] && whose=both
+            check "random" "${pat}" "${tgt}" "${opts} $(symmetry_options "${whose}" "${symmetries}" "${stabilisers}")"
             # say which it was
             [ "${status}" = "failed" ] && echo "... with family '${family}', seed ${seed}" 1>&2
         done

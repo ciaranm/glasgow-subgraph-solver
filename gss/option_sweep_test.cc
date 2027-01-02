@@ -739,11 +739,11 @@ TEST_CASE("option sweep: filtering options do not change the answer")
     }
 }
 
-// Pattern symmetries are for deciding only, and as a column they would make half of the rows
+// Symmetries are for deciding only, and as a column they would make half of the rows
 // unsupported, leaving those rows testing nothing else. So instead, every row that decides is
 // run again with each way of using them. Most of the families have little symmetry, which is
 // what random_homomorphism_test.cc has families of its own for.
-TEST_CASE("option sweep: pattern symmetries do not change the answer when deciding")
+TEST_CASE("option sweep: symmetries do not change the answer when deciding")
 {
     auto families = all_families();
     for (unsigned f = 0; f < families.size(); ++f) {
@@ -758,13 +758,16 @@ TEST_CASE("option sweep: pattern symmetries do not change the answer when decidi
                 if (! baselines.contains(key))
                     baselines.emplace(key, solve(pattern, target, make_baseline_params(row)).satisfiable);
 
-                for (auto symmetries : {PatternSymmetries::Delete, PatternSymmetries::Skip})
-                    for (bool exact : {false, true}) {
+                for (auto symmetries : {Symmetries::Delete, Symmetries::Skip})
+                    for (auto [of_pattern, of_target, exact] : {tuple{true, false, true}, tuple{false, true, true}, tuple{true, true, false}}) {
                         auto params = make_params(row);
-                        params.pattern_symmetries = symmetries;
-                        params.exact_pattern_stabilisers = exact;
+                        if (of_pattern)
+                            params.pattern_symmetries = symmetries;
+                        if (of_target)
+                            params.target_symmetries = symmetries;
+                        params.exact_pattern_stabilisers = params.exact_target_stabilisers = exact;
                         INFO("config " << encode(row) << " (" << describe(row) << ")"
-                                       << "\n  symmetries=" << int(symmetries) << " exact=" << exact
+                                       << "\n  symmetries=" << int(symmetries) << " pattern=" << of_pattern << " target=" << of_target << " exact=" << exact
                                        << "\n  family " << families[f].name << ", instance " << i
                                        << "\n  pattern:" << describe(pattern)
                                        << "\n  target: " << describe(target));

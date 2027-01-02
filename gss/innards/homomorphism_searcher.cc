@@ -407,48 +407,74 @@ HomomorphismSearcher::HomomorphismSearcher(const HomomorphismModel & m, const Ho
     _branch_first_ranks = make_ranks(model.branch_first_on, model.pattern_size);
     _assign_first_ranks = make_ranks(model.branch_assigning_first, model.target_size);
 
-    if (! model.pattern_automorphisms.empty()) {
-        _pattern_orbits = std::make_unique<StabiliserOrbits>(model.pattern_size, model.pattern_automorphisms,
-            params.exact_pattern_stabilisers ? Stabilisers::Exact : Stabilisers::FixingGenerators);
-        if (PatternSymmetries::Skip == params.pattern_symmetries)
-            _skips.resize(model.pattern_size * model.target_size, 0);
-    }
+    auto make_orbits = [](unsigned size, const vector<Permutation> & automorphisms, bool exact) -> std::unique_ptr<StabiliserOrbits> {
+        if (automorphisms.empty())
+            return nullptr;
+        return std::make_unique<StabiliserOrbits>(size, automorphisms, exact ? Stabilisers::Exact : Stabilisers::FixingGenerators);
+    };
+    _pattern_orbits = make_orbits(model.pattern_size, model.pattern_automorphisms, params.exact_pattern_stabilisers);
+    _target_orbits = make_orbits(model.target_size, model.target_automorphisms, params.exact_target_stabilisers);
+    if ((_pattern_orbits || _target_orbits) && (Symmetries::Skip == params.pattern_symmetries || Symmetries::Skip == params.target_symmetries))
+        _skips.resize(model.pattern_size * model.target_size, 0);
 }
 
-auto HomomorphismSearcher::pattern_orbit(const HomomorphismAssignments & assignments, unsigned branch_v) -> std::shared_ptr<const StabiliserOrbits::Orbit>
+auto HomomorphismSearcher::images_of_refuted(const HomomorphismAssignments & assignments, unsigned branch_v, unsigned value) -> SymmetricImages
 {
+    static const auto nothing = std::make_shared<const StabiliserOrbits::Orbit>();
     auto start = std::chrono::steady_clock::now();
     // Only the decisions have to be fixed. What was propagated from them follows from them.
-    _decided.clear();
+    _decided_vertices.clear();
+    _decided_values.clear();
     for (auto & a : assignments)
-        if (a.is_decision)
-            _decided.push_back(a.assignment.pattern_vertex);
-    auto result = _pattern_orbits->orbit(_decided, branch_v);
-    _pattern_orbits_time += std::chrono::steady_clock::now() - start;
+        if (a.is_decision) {
+            _decided_vertices.push_back(a.assignment.pattern_vertex);
+            _decided_values.push_back(a.assignment.target_vertex);
+        }
+    SymmetricImages result{
+        _pattern_orbits ? _pattern_orbits->orbit(_decided_vertices, branch_v) : nothing,
+        _target_orbits ? _target_orbits->orbit(_decided_values, value) : nothing};
+    _symmetry_orbits_time += std::chrono::steady_clock::now() - start;
     return result;
 }
 
-auto HomomorphismSearcher::prove_symmetries_of_refuted(const HomomorphismAssignments & assignments, const Domains & domains,
+auto HomomorphismSearcher::prove_images_of_refuted(const HomomorphismAssignments & assignments, const Domains & domains,
     unsigned branch_v, unsigned value) -> void
 {
-    // Only where the value is still possible: otherwise, unit propagation already knows.
-    vector<bool> possible(model.pattern_size, false);
+    // each with the permutation that takes us there, if it is not where we started
+    using Images = vector<pair<unsigned, optional<Permutation>>>;
+    auto images = [](StabiliserOrbits * orbits, const vector<unsigned> & decided, unsigned from) {
+        Images result;
+        result.emplace_back(from, nullopt);
+        if (orbits)
+            for (auto & [to, permutation] : orbits->orbit_with_representatives(decided, from))
+                result.emplace_back(to, move(permutation));
+        return result;
+    };
+    auto vertices = images(_pattern_orbits.get(), _decided_vertices, branch_v);
+    auto values = images(_target_orbits.get(), _decided_values, value);
+
+    vector<const HomomorphismDomain *> domain_of(model.pattern_size, nullptr);
     for (auto & d : domains)
-        if (! d.fixed && d.values.test(value) && (_skips.empty() || 0 == _skips[d.v * model.target_size + value]))
-            possible[d.v] = true;
+        if (! d.fixed)
+            domain_of[d.v] = &d;
 
     auto decisions = assignments_as_proof_decisions(assignments);
     decisions.emplace_back(int(branch_v), int(value));
     optional<int> refuted;
-    for (auto & [image, permutation] : _pattern_orbits->orbit_with_representatives(_decided, branch_v)) {
-        if (! possible[image] && ! assignments.contains({image, value}))
-            continue;
-        if (! refuted)
-            refuted = proof->refuted(decisions);
-        auto image_decisions = decisions;
-        image_decisions.back().first = int(image);
-        proof->exclude_image(*refuted, image_decisions, permutation);
-    }
+    for (auto & [v, v_permutation] : vertices)
+        for (auto & [t, t_permutation] : values) {
+            if (v == branch_v && t == value)
+                continue;
+            // Only if this is still possible: otherwise, unit propagation already knows.
+            bool possible = domain_of[v] && domain_of[v]->values.test(t) && (_skips.empty() || 0 == _skips[v * model.target_size + t]);
+            if (! possible && ! assignments.contains({v, t}))
+                continue;
+            if (! refuted)
+                refuted = proof->refuted(decisions);
+            auto image_decisions = decisions;
+            image_decisions.back() = pair{int(v), int(t)};
+            proof->exclude_image(*refuted, image_decisions, v_permutation ? &*v_permutation : nullptr, t_permutation ? &*t_permutation : nullptr);
+        }
 }
 
 auto HomomorphismSearcher::bump_pair_weight(unsigned v, unsigned w) -> void
@@ -707,16 +733,22 @@ auto HomomorphismSearcher::add_extra_stats(std::list<std::string> & stats) const
 {
     if (_record_filter_activations)
         _filter_activations.add_search_stats(stats);
-    if (PatternSymmetries::Ignore != params.pattern_symmetries) {
+    if (Symmetries::Ignore != params.pattern_symmetries) {
         stats.push_back("pattern_automorphism_generators = " + to_string(model.pattern_automorphisms.size()));
         stats.push_back("pattern_automorphisms_time_us = " + to_string(model.pattern_automorphisms_time.count()));
-        stats.push_back("pattern_orbits_time_us = " + to_string(std::chrono::duration_cast<std::chrono::microseconds>(_pattern_orbits_time).count()));
-        if (PatternSymmetries::Delete == params.pattern_symmetries) {
+    }
+    if (Symmetries::Ignore != params.target_symmetries) {
+        stats.push_back("target_automorphism_generators = " + to_string(model.target_automorphisms.size()));
+        stats.push_back("target_automorphisms_time_us = " + to_string(model.target_automorphisms_time.count()));
+    }
+    if (Symmetries::Ignore != params.pattern_symmetries || Symmetries::Ignore != params.target_symmetries) {
+        stats.push_back("symmetry_orbits_time_us = " + to_string(std::chrono::duration_cast<std::chrono::microseconds>(_symmetry_orbits_time).count()));
+        if (Symmetries::Skip == params.pattern_symmetries || Symmetries::Skip == params.target_symmetries)
+            stats.push_back("symmetry_skipped_branches = " + to_string(_symmetry_skipped_branches));
+        else {
             stats.push_back("symmetry_deletions = " + to_string(_symmetry_deletions));
             stats.push_back("symmetry_wipeouts = " + to_string(_symmetry_wipeouts));
         }
-        else
-            stats.push_back("symmetry_skipped_branches = " + to_string(_symmetry_skipped_branches));
     }
     if (params.split_components) {
         stats.push_back("splits = " + to_string(_splits));
@@ -905,50 +937,79 @@ auto HomomorphismSearcher::restarting_search(
         }
     } undo_skips{_skips, {}};
 
-    // Once the branching vertex taking this value has been refuted, so has every other vertex
-    // in its orbit taking it, under the automorphisms that fix what has been decided. Call this
-    // with only this node's assignments made. Returns false if that refutes the whole node.
+    // Once the branching vertex taking this value has been refuted, so have its images: every
+    // vertex in the vertex's orbit taking every value in the value's orbit, under the automorphisms
+    // that fix what has been decided. Call this with only this node's assignments made. Returns
+    // false if that refutes the whole node.
     auto use_symmetries_of_refuted = [&](int value) -> bool {
-        auto orbit = pattern_orbit(assignments, branch_domain->v);
-        if (proof && ! orbit->empty())
-            prove_symmetries_of_refuted(assignments, *current_domains, branch_domain->v, unsigned(value));
-        if (PatternSymmetries::Skip == params.pattern_symmetries) {
-            for (auto image : *orbit) {
-                auto i = image * model.target_size + unsigned(value);
-                ++_skips[i];
-                undo_skips.added.push_back(i);
-            }
+        auto images = images_of_refuted(assignments, branch_domain->v, unsigned(value));
+        if (images.vertices->empty() && images.values->empty())
+            return true;
+        if (proof)
+            prove_images_of_refuted(assignments, *current_domains, branch_domain->v, unsigned(value));
+
+        vector<unsigned> vertices{branch_domain->v}, values{unsigned(value)};
+        vertices.insert(vertices.end(), images.vertices->begin(), images.vertices->end());
+        values.insert(values.end(), images.values->begin(), images.values->end());
+
+        if (! _skips.empty()) {
+            for (auto v : vertices)
+                for (auto t : values) {
+                    auto i = v * model.target_size + t;
+                    ++_skips[i];
+                    undo_skips.added.push_back(i);
+                }
             return true;
         }
 
-        for (auto image : *orbit) {
-            // Without injectivity, propagation can have given another member of the orbit
-            // this value already.
-            if (assignments.contains({image, unsigned(value)})) {
+        SVOBitset to_delete{model.target_size, 0};
+        for (auto t : values)
+            to_delete.set(t);
+        vector<bool> in_orbit(model.pattern_size, false);
+        for (auto v : vertices) {
+            in_orbit[v] = true;
+            // Propagation can have given another member of the orbit one of these already.
+            if (auto t = assignments.value_of(v); t && to_delete.test(*t)) {
                 ++_symmetry_wipeouts;
                 return false;
             }
         }
-        if (orbit->empty())
-            return true;
 
-        vector<bool> in_orbit(model.pattern_size, false);
-        for (auto image : *orbit)
-            in_orbit[image] = true;
-        if (current_domains == &domains) {
-            domains_after_deletions = Domains(domains);
-            current_domains = &domains_after_deletions;
-        }
-        for (auto & d : domains_after_deletions)
-            if (! d.fixed && in_orbit[d.v] && d.values.test(value)) {
-                d.values.reset(value);
-                ++_symmetry_deletions;
-                if (0 == --d.count) {
-                    ++_symmetry_wipeouts;
-                    return false;
-                }
+        for (std::size_t i = 0; i < current_domains->size(); ++i) {
+            auto & current = (*current_domains)[i];
+            if (current.fixed || ! in_orbit[current.v])
+                continue;
+            auto remaining = current.values;
+            remaining.intersect_with_complement(to_delete);
+            // what has been refuted for the branching vertex itself stays, as it always does
+            if (current.v == branch_domain->v)
+                remaining.set(value);
+            auto count = unsigned(remaining.count());
+            if (count == current.count)
+                continue;
+            if (current_domains == &domains) {
+                domains_after_deletions = Domains(domains);
+                current_domains = &domains_after_deletions;
             }
+            auto & d = domains_after_deletions[i];
+            _symmetry_deletions += d.count - count;
+            d.values = remaining;
+            d.count = count;
+            if (0 == count) {
+                ++_symmetry_wipeouts;
+                return false;
+            }
+        }
         return true;
+    };
+
+    // Has the branching vertex taking this value been refuted as an image of something at this
+    // node? Only target symmetries do that.
+    auto branch_domain_index = std::size_t(branch_domain - domains.data());
+    auto is_image_of_refuted = [&](int value) -> bool {
+        if (! _skips.empty())
+            return 0 != _skips[branch_domain->v * model.target_size + unsigned(value)];
+        return current_domains != &domains && ! (*current_domains)[branch_domain_index].values.test(value);
     };
 
     int discrepancy_count = 0;
@@ -961,6 +1022,12 @@ auto HomomorphismSearcher::restarting_search(
 
     // for each value remaining...
     for (auto f_v = branch_v.begin(), f_end = branch_v.begin() + branch_v_end; f_v != f_end; ++f_v) {
+        if (is_image_of_refuted(*f_v)) {
+            if (! _skips.empty())
+                ++_symmetry_skipped_branches;
+            continue;
+        }
+
         if (proof) {
             if (auto hp = model.proofs()) {
                 hp->guessing(depth, int(branch_domain->v), int(*f_v));
@@ -993,7 +1060,7 @@ auto HomomorphismSearcher::restarting_search(
             assignments.undo_to(assignments_size);
             actually_hit_a_failure = true;
 
-            if (_pattern_orbits && f_v + 1 != f_end && ! use_symmetries_of_refuted(*f_v))
+            if ((_pattern_orbits || _target_orbits) && f_v + 1 != f_end && ! use_symmetries_of_refuted(*f_v))
                 break;
             continue;
         }
@@ -1069,7 +1136,7 @@ auto HomomorphismSearcher::restarting_search(
 
         // Only now is the whole branch known to be refuted: this is not when counting, so there
         // was no solution.
-        if (_pattern_orbits && f_v + 1 != f_end && ! use_symmetries_of_refuted(*f_v))
+        if ((_pattern_orbits || _target_orbits) && f_v + 1 != f_end && ! use_symmetries_of_refuted(*f_v))
             break;
 
         ++discrepancy_count;

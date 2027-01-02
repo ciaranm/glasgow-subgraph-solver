@@ -332,11 +332,15 @@ HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph
     for (auto & [p, t] : _imp->params.assumptions)
         assumptions.emplace_back(vertex_from_user(pattern, p, "pattern"), vertex_from_user(target, t, "target"));
 
-    if (PatternSymmetries::Ignore != _imp->params.pattern_symmetries) {
+    auto find_automorphisms = [](Symmetries symmetries, const InputGraph & graph, vector<Permutation> & automorphisms, std::chrono::microseconds & time) {
+        if (Symmetries::Ignore == symmetries)
+            return;
         auto start = std::chrono::steady_clock::now();
-        pattern_automorphisms = automorphism_generators(pattern);
-        pattern_automorphisms_time = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
-    }
+        automorphisms = automorphism_generators(graph);
+        time = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
+    };
+    find_automorphisms(_imp->params.pattern_symmetries, pattern, pattern_automorphisms, pattern_automorphisms_time);
+    find_automorphisms(_imp->params.target_symmetries, target, target_automorphisms, target_automorphisms_time);
 
     // pattern less than constraints
     if (! _imp->params.pattern_less_constraints.empty()) {

@@ -73,8 +73,8 @@ namespace gss::innards
 
         // Generators for the pattern's automorphisms, if we are to use them, and how long they
         // took to find.
-        std::vector<Permutation> pattern_automorphisms;
-        std::chrono::microseconds pattern_automorphisms_time{0};
+        std::vector<Permutation> pattern_automorphisms, target_automorphisms;
+        std::chrono::microseconds pattern_automorphisms_time{0}, target_automorphisms_time{0};
 
         HomomorphismModel(const InputGraph & target, const InputGraph & pattern, const HomomorphismParams & params,
             const std::shared_ptr<Proof> & proof, HomomorphismProofs * proofs);

@@ -410,8 +410,8 @@ if(VERIPB_EXECUTABLE)
             $<TARGET_FILE:glasgow_subgraph_solver> ${VERIPB_EXECUTABLE}
             $<TARGET_FILE:create_random_graph> ${CMAKE_CURRENT_BINARY_DIR})
 
-    # Proofs that use pattern symmetries: hand-built instances that need the dominance steps,
-    # and random ones with symmetric patterns.
+    # Proofs that use pattern and target symmetries: hand-built instances that need the
+    # dominance steps, and random ones with symmetric graphs.
     add_test(NAME symmetry_proof_sweep
         COMMAND ${CMAKE_SOURCE_DIR}/test-instances/symmetry_proof_sweep.bash
             $<TARGET_FILE:glasgow_subgraph_solver> ${VERIPB_EXECUTABLE}
