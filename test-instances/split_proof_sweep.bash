@@ -82,6 +82,9 @@ shared=0
 # check <tag> <pattern> <target> <bound> [extra options...]
 # with the options for when to abandon a split in the array limits
 limits=()
+# and options only for the solve that is being checked, not the one it is compared with
+ordering=()
+ordered=0
 check() {
     local tag="$1" pat="$2" tgt="$3" bound="$4"
     shift 4
@@ -94,7 +97,7 @@ check() {
     [[ " $* " == *" --assume "* ]] && verdict="UNDER ASSERTIONS"
     [[ "${pat}" == *.csv ]] && format=csv
     want=$("${solver}" --format "${format}" --count-solutions "$@" "${pat}" "${tgt}" | grep '^solution_count')
-    out=$("${solver}" --format "${format}" --count-solutions --no-clique-detection "$@" --split-components "${bound}" ${limits[@]+"${limits[@]}"} --split-statement "${stmt}" \
+    out=$("${solver}" --format "${format}" --count-solutions --no-clique-detection "$@" --split-components "${bound}" ${limits[@]+"${limits[@]}"} ${ordering[@]+"${ordering[@]}"} --split-statement "${stmt}" \
         --prove "${proof}" "${pat}" "${tgt}" 2>&1)
     got=$(echo "${out}" | grep '^solution_count')
     if [ -z "${want}" ] || [ "${want}" != "${got}" ]; then
@@ -104,6 +107,7 @@ check() {
     fi
     echo "${out}" | grep -q '^splits = [1-9]' && splits=$((splits + 1))
     echo "${out}" | grep -q '^nested_splits = [1-9]' && nested=$((nested + 1))
+    echo "${out}" | grep -q '^pattern_orbits_ordered = [1-9]' && ordered=$((ordered + 1))
     echo "${out}" | grep -q '^staged_rounds = 1' && staged_one=$((staged_one + 1))
     echo "${out}" | grep -q '^staged_rounds = 2' && staged_two=$((staged_two + 1))
     echo "${out}" | grep -q '^split_abandoned = [1-9]' && abandoned=$((abandoned + 1))
@@ -154,6 +158,48 @@ for seed in $(seq 1 150); do
     check "${tag}_staged" "${pat}" "${tgt}" "${bounds[$((seed % 4))]}" ${injectivity[@]+"${injectivity[@]}"} --staged ${first_round[@]+"${first_round[@]}"}
 done
 limits=()
+
+# The injective ones again with the pattern's symmetries, with and without limits, and some staged.
+ordering=(--pattern-symmetries order)
+for seed in $(seq 1 150); do
+    [ $((seed % 3)) -eq 1 ] && continue
+    tag="sps_${seed}"
+    staged=()
+    limits=()
+    [ $((seed % 2)) -eq 0 ] && limits=(--split-table-limit "${table_limits[$((seed % 5))]}" --split-pair-limit "${pair_limits[$((seed % 7 % 2))]}"
+        --split-waste-percent "${wastes[$((seed % 11 % 3))]}")
+    [ $((seed % 5)) -eq 0 ] && staged=(--staged --staged-first-round-backtracks 1)
+    check "${tag}_order" "${workdir}/${tag}_pattern.lad" "${workdir}/${tag}_target.lad" "${bounds[$((seed % 4))]}" ${staged[@]+"${staged[@]}"}
+done
+limits=()
+
+# Patterns with more symmetry: a four-cycle, a star, two disjoint edges and a vertex on its own,
+# and a directed three-cycle, whose automorphisms only rotate it.
+printf '4\n2 1 3\n2 0 2\n2 1 3\n2 0 2\n' > "${workdir}/c4.lad"
+printf '5\n4 1 2 3 4\n1 0\n1 0\n1 0\n1 0\n' > "${workdir}/star.lad"
+printf '5\n1 1\n1 0\n1 3\n1 2\n0\n' > "${workdir}/edges.lad"
+printf '7\n5 1 2 3 4 5\n5 0 2 3 4 6\n4 0 1 5 6\n4 0 1 4 6\n4 0 1 3 5\n3 0 2 4\n3 1 2 3\n' > "${workdir}/seven.lad"
+for name in c4 star edges; do
+    check "order_${name}" "${workdir}/${name}.lad" "${workdir}/seven.lad" 1000000
+done
+printf 'a>b\nb>c\nc>a\n' > "${workdir}/c3.csv"
+printf 'a>b\nb>c\nc>a\nb>a\nc>d\nd>a\na>e\ne>b\ne>c\n' > "${workdir}/five.csv"
+check order_directed "${workdir}/c3.csv" "${workdir}/five.csv" 1000000
+
+# The sizes of the orbits matter: make the smaller one of the four-cycle's, which has two members, have
+# three, with everything in the statement to match, and the proof is no longer for that statement.
+count=$(grep '^count' <<< "$("${count_statement}" "${workdir}/order_c4.stmt")" | sed 's/count = //')
+sed -e '/^(domain /s/ 2)$/ 3)/' -e 's/ 2 distinct (5) (0 1))$/ 3 distinct (5) (0 1 2))/' -e "s/^(\([0-9]*\) ${count} and /(\1 $((count / 2 * 3)) and /" \
+    "${workdir}/order_c4.stmt" > "${workdir}/order_wrong.stmt"
+checked=$((checked + 1))
+if ! "${count_statement}" "${workdir}/order_wrong.stmt" --opb "${workdir}/order_wrong.opb" | grep -q "^count = $((count / 2 * 3))$"; then
+    echo "order_wrong: the statement with the wrong count is not a valid one, so this tests nothing"
+    fails=$((fails + 1))
+elif "${veripb}" --force-checked-deletion "${workdir}/order_c4.opb" "${workdir}/order_c4.pbp" "${workdir}/order_wrong.opb" 2>&1 | grep -q '^s VERIFIED OUTPUT'; then
+    echo "order_wrong: a statement with the wrong count verifies"
+    fails=$((fails + 1))
+fi
+ordering=()
 
 # An assumption, which some instances have no solutions under, and lists which change where
 # the search goes, so which splits it finds, both outside and inside components.
@@ -219,6 +265,6 @@ check abandoned_at_root "${fixed}/abandoned_at_root_pattern.lad" "${fixed}/aband
 limits=(--split-table-limit 50 --split-pair-limit 30 --split-waste-percent 100)
 check abandoned_footprint "${fixed}/abandoned_footprint_pattern.lad" "${fixed}/abandoned_footprint_target.lad" 1
 
-echo "${checked} instances checked, ${splits} of them split, ${nested} with nested splits, ${abandoned} with abandoned splits, ${shared} with shared nodes, ${fails} failed"
+echo "${checked} instances checked, ${splits} of them split, ${nested} with nested splits, ${abandoned} with abandoned splits, ${shared} with shared nodes, ${ordered} with symmetries ordered, ${fails} failed"
 echo "staged: ${staged_one} concluded in the first round, ${staged_two} went on to the second"
-[ "${fails}" -eq 0 ] && [ "${abandoned}" -ge 30 ] && [ "${shared}" -ge 30 ]
+[ "${fails}" -eq 0 ] && [ "${abandoned}" -ge 30 ] && [ "${shared}" -ge 30 ] && [ "${ordered}" -ge 50 ]

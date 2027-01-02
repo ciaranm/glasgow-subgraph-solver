@@ -3,6 +3,7 @@
 
 #include <gss/formats/input_graph.hh>
 #include <gss/homomorphism.hh>
+#include <gss/innards/automorphisms.hh>
 #include <gss/innards/processed_graphs_data.hh>
 #include <gss/innards/proof.hh>
 
@@ -37,13 +38,18 @@ namespace gss::innards
         }
         static constexpr long in_edge_slot = -1; // transposed(0)
 
+        // Not for any graph: these are for prove_pattern_order's constraints, "p maps to t implies
+        // q maps to something below t", and the same with above.
+        static constexpr long below_slot = 1l << 30, above_slot = below_slot + 1;
+
         std::map<std::tuple<long, long, long, long>, std::string> labels;
         std::map<std::tuple<long, long, long, long>, long> ids;
         std::map<std::tuple<long, long, long, long>, std::vector<long>> permitted;
     };
 
     // An adjacency row of the OPB model: "p maps to t implies q maps to one of the permitted
-    // values", with the slot it is keyed under (0, or in_edge_slot for an in-edge row).
+    // values", with the slot it is keyed under (0, in_edge_slot for an in-edge row, or for those that
+    // prove_pattern_order adds, below_slot or above_slot).
     struct ModelAdjacencyRow
     {
         int p, t, q;
@@ -85,8 +91,11 @@ namespace gss::innards
         // Whether the model carries the global injectivity constraints, which the
         // loop-cancelled adjacency derivations rely on.
         bool _injective = false;
-        // The adjacency constraints emit_model wrote.
+        // See model_adjacency_labels.
         std::vector<ModelAdjacencyRow> _model_adjacency_labels;
+
+        // For prove_pattern_order's constraints, the values below and above each.
+        std::vector<std::vector<long>> _values_below, _values_above;
 
         // For each pattern edge (p,q) whose supplemental adjacency constraint was emitted
         // under subsumption elision, the slot whose (strongest) constraint we kept. Used to
@@ -208,6 +217,14 @@ namespace gss::innards
         // (it runs before the model is built), so it is the solver's first proof step.
         auto emit_model(const InputGraph & pattern, const InputGraph & target, const HomomorphismParams & params) -> void;
 
+        // Go from the model to one over new assignment variables, where the vertex chosen for each
+        // of these orbits is at a lower value than the rest of its orbit, and prove that
+        // each of its solutions stands for as many solutions of the model as the product of the
+        // orbits' sizes. Everything after this is about the new variables. The choice
+        // of a member of the ith orbit is a variable of the counting statement's, after the
+        // pattern vertices. This has to be the first thing in the proof.
+        auto prove_pattern_order(const std::vector<OrbitInChain> & orbits) -> void;
+
         // Derive the loop-cancelled forms of the adjacency constraints (a PBP derivation the
         // degree / supplemental-graph / distance-3 pols rely on). Deferred out of emit_model
         // and run by the search step, after the cheap concluding steps have had their chance:
@@ -218,7 +235,8 @@ namespace gss::innards
         /// The values that a model adjacency row leaves to its q.
         [[nodiscard]] auto model_adjacency_permitted(const ModelAdjacencyRow & row) const -> const std::vector<long> &;
 
-        // Each adjacency constraint emit_model wrote into the model.
+        // Each adjacency constraint emit_model wrote into the model, or what prove_pattern_order
+        // put in place of it, and then that function's own constraints, which are of the same form.
         [[nodiscard]] auto model_adjacency_labels() const -> const std::vector<ModelAdjacencyRow> &;
 
         // Prove the supplemental graphs that have just been built into the

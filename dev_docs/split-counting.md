@@ -106,7 +106,9 @@ and an unassigned vertex has already been propagated into the domains. So the so
 below the node are the combinations of one solution per component that satisfy the
 constraints between components.
 
-Without induced mappings or less-constraints, those constraints are only injectivity: a
+(Less than constraints from `--pattern-symmetries order` join components, just as edges do.)
+
+Without induced mappings or occurs-less constraints, those constraints are only injectivity: a
 pair of vertices in different components may not share an image. Under non-injectivity
 there are none at all, and the components' counts just multiply. Call a pair that could
 share an image, because its domains intersect, a *clashing pair*. The *clash set* is the
@@ -469,7 +471,7 @@ cost splitting a lot (si4_b06m_m800.09 went from 1.5 s to a timeout), and now re
 
 It is refused, rather than silently disabled, in these cases:
 
-- with induced mappings, less-constraints, threads, restarts or an enumerate callback;
+- with induced mappings, less-constraints given by the user, threads, restarts or an enumerate callback;
 - with local injectivity, because there are no proofs for it. Splitting would work: two
   vertices in different components could clash only if they have a common in-neighbour.
   Everything splitting does, though, is meant to be provable;

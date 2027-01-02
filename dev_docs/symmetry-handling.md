@@ -5,7 +5,9 @@ solver, with proofs, behind the hidden `--pattern-symmetries` and `--target-symm
 1 to 4 of the [plan](#plan), and target symmetries from step 8). Pattern symmetries have been measured
 on the usual benchmarks, and target symmetries only on a small sample (see
 [Measurements](#measurements)). Counting with them is too, by [weights](#counting-by-weights), but only
-by plain enumeration, and without proofs.** The ideas were first
+by plain enumeration, and without proofs. Separately, [ordering](#counting-by-ordering-the-pattern)
+counts with the pattern's symmetries by adding constraints before the search, and that goes with
+splitting into components, and has proofs.** The ideas were first
 checked on small instances by three standalone prototypes (see [Evidence](#evidence)).
 
 The aim is symmetry handling that is safe enough to be on by default, and that can be proof
@@ -185,6 +187,34 @@ pattern's, there are none, so that is where to start with splitting and with pro
 
 Skipping cannot be used. Propagation can still reach what is only skipped, and it would be counted.
 
+### Counting by ordering the pattern
+
+`--pattern-symmetries order` is not refutation order at all. It is the usual static method, for
+counting injective mappings, and it is here because it can be proved.
+
+Choose a pattern vertex p that some automorphism moves, and let O be its orbit. In an injective
+mapping the members of O have different images, so exactly one of them has the lowest. Require that to
+be p: p < q for each other q in O. Then do the same again with only the automorphisms that fix p, and
+so on until nothing is left (`orbits_in_stabiliser_chain`). Every solution is then one of as many as
+the product of the sizes of the orbits, which is the number of automorphisms, and exactly one of those
+has every chosen vertex lowest in its orbit. So the count is the number of solutions found, times that.
+
+- The second round of constraints does not undo the first, because what is left fixes p and maps O
+  to itself. This needs each round's automorphisms to be among the last round's. They are the levels
+  of a single `PermutationGroup`, built with the chosen vertices as its base, where that is so
+  even if it is not complete. So unlike counting by weights, this does not have to be certain that nothing is
+  missing, and for a complete graph with 100 vertices that is most of 12 seconds.
+- "Lowest" is by the target's own numbering. Nothing is assumed about the target.
+- They are constraints like any others, so there is nothing to argue about the search: it can branch, restart,
+  learn nogoods, be staged, or use threads as it likes, and the multiplying is at the end. They are
+  propagated by the code for `--pattern-less-than`.
+- **Splitting** has to know that they join components. `HomomorphismModel::pattern_related_row` is what
+  both of its searches for components use. A pattern with many symmetries can therefore
+  come apart later than it would without the constraints, and this can make the search larger than
+  splitting alone. We do nothing to avoid that.
+- Vertices with the most neighbours are chosen first. Choosing differently is not known to be
+  better or worse in general.
+
 ### Never worse
 
 There are two ways to apply a deletion:
@@ -295,7 +325,35 @@ A restart needs nothing special. Its nogoods are derived before what they depend
 Both are accepted for now. If the method turns out to be worth having, the extension below is
 what makes the proofs small.
 
-### Counting proofs
+### Counting proofs, by ordering the pattern
+
+`--pattern-symmetries order` with `--split-statement` is proved by changing variables before the search,
+once for each orbit in the chain (`innards/pattern_order_proof.cc`). VeriPB, CakePB and the verified encoder
+are used as they are, and none of them needs to know what an automorphism is.
+
+For an orbit of p with k members q_0 = p, q_1, ..., and automorphisms h_i taking p to q_i, a mapping m
+corresponds to the pair (i, m after h_i), where q_i is the member with the lowest image. The proof
+introduces variables for the second, in the same form as the mapping, and k index variables, of which exactly one
+is true, for the first. It derives the whole model again for the new mapping, and that p is
+now lower than each other q. Then it takes the old variables out of the preserved set, as they
+are a function of the new ones, and deletes the old constraints, each of which follows from the
+new ones. What is left is a formula of the same form with the same number of solutions.
+
+- **It is the derivation of the new model that checks the automorphism.** If h_i is not one, then some
+  adjacency constraint does not map to another, and the proof has nothing to cite.
+- The size is the sum of the orbits' sizes times the size of the model. What it saves in the search is up
+  to their product.
+- The constraint that p is lower than q is written as rows like those for adjacency, both ways: q at t needs p
+  at something below t, and p at t needs q at something above. Everything that the propagator
+  does then follows by unit propagation. They are in `model_adjacency_labels` with the real adjacency
+  rows, so splitting proofs need nothing new.
+- After this, `Proof` gives the new names and line numbers in place of the old ones
+  (`change_assignment_variables`), so everything later is unaware of it.
+- **The statement** has one more variable for each orbit, after the pattern's vertices, with the orbit's
+  size as its domain. Its root is an `and` of what the search found, and a `distinct` node for each of these on its own,
+  which is how the count is multiplied. The translation of a statement is unchanged.
+
+### Counting proofs, by weights
 
 A sketch, not worked out. It may be possible to do this as
 [split counting](split-counting.md#proofs) does, with a counting statement in place of `solx`.
@@ -373,7 +431,7 @@ To be moved into [option-compatibility.md](option-compatibility.md) as each is i
 | restarts, staging, when deciding | Fine. Images of nogoods are optional extra pruning. |
 | restarts and staging, when counting | A class can be counted twice, unless every image of each nogood is posted. Refused. |
 | threads, when deciding | Should be fine, as shared nogoods are implied. Each thread needs its own group state. |
-| `--split-components` | Refused for now. |
+| `--split-components` | Refused, except for [ordering](#counting-by-ordering-the-pattern). |
 | `--print-all-solutions`, `--solution-limit`, sampling | Refused. These need every solution. |
 | threads, when counting | Refused. |
 
@@ -495,10 +553,17 @@ disjoint edges, one more than fit:
 On benchmark instances they are usually several times larger, and beyond a few thousand search nodes
 are not practical.
 
+**Proofs for ordering.** On 51,500 random instances (directed or not, with loops or not, connected or not, with
+every kind of split, abandoned splits and staging), every count was right, and VeriPB accepted every proof. On benchmark instances
+where splitting alone has large proofs they can be far quicker to check: 10 s for LV-g2-g18, which took 3,834 s without. For LV-g4-g15, one
+solution is found, which counts for 3,628,800. `cake_pb_iso` verified the counts for the four
+small instances tried.
+
 ## Open questions
 
 - Which images of nogoods are worth posting at a restart? There can be very many.
-- How can counts be certified? Perhaps as in [Counting proofs](#counting-proofs).
+- How can counts be certified? By [ordering](#counting-proofs-by-ordering-the-pattern), for the pattern. For
+  weights, perhaps as in [this sketch](#counting-proofs-by-weights).
 - How much of this is new? Compare carefully with SBDS (Backofen and Will; Gent and Smith),
   GE-trees (Roney-Dougal et al.), and Puget's work on all-different problems and on dynamic lex
   constraints. The pruning is SBDS. What may be new is how little it needs here, the weights,

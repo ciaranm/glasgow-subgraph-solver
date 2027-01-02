@@ -46,9 +46,16 @@ PermutationGroup::PermutationGroup(unsigned degree) :
 {
 }
 
-PermutationGroup::PermutationGroup(unsigned degree, const vector<Permutation> & generators, unsigned random_elements_to_be_convinced) :
+PermutationGroup::PermutationGroup(unsigned degree, const vector<Permutation> & generators, unsigned random_elements_to_be_convinced,
+    const vector<unsigned> & base) :
     _degree(degree)
 {
+    for (auto & b : base)
+        for (auto & g : generators)
+            if (g.at(b) != b) {
+                add_level(b);
+                break;
+            }
     for (auto & g : generators) {
         if (g.size() != degree)
             throw std::logic_error{"generator has the wrong degree"};
@@ -267,6 +274,26 @@ auto PermutationGroup::generators() const -> vector<Permutation>
     vector<Permutation> result;
     for (auto & g : _generators)
         result.push_back(g.forward);
+    return result;
+}
+
+auto PermutationGroup::orbits_along_base() const -> vector<pair<unsigned, vector<pair<unsigned, Permutation>>>>
+{
+    vector<pair<unsigned, vector<pair<unsigned, Permutation>>>> result;
+    for (auto & level : _levels) {
+        if (1 == level.orbit.size())
+            continue;
+        // each member was reached from an earlier one
+        vector<Permutation> representatives(_degree);
+        representatives[level.base_point] = identity(_degree);
+        auto & [_, others] = result.emplace_back(level.base_point, vector<pair<unsigned, Permutation>>{});
+        for (size_t o = 1; o < level.orbit.size(); ++o) {
+            auto member = level.orbit[o];
+            representatives[member] = representatives[level.reached_from[member]];
+            then(representatives[member], _generators[level.reached_by[member]].forward);
+            others.emplace_back(member, representatives[member]);
+        }
+    }
     return result;
 }
 

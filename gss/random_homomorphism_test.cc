@@ -1391,6 +1391,66 @@ TEST_CASE("random instances: counting with symmetries matches plain counting on 
     CHECK(nodes_with * 2 < nodes_without);
 }
 
+// The pattern's symmetries become less than constraints, so this goes with everything except
+// mappings that are not injective.
+TEST_CASE("random instances: counting by ordering the pattern's symmetries matches the brute-force oracle")
+{
+    mt19937 rng{0x5eed};
+    unsigned long long ordered = 0, several_orbits = 0, with_solutions = 0;
+
+    for (auto & family : all_families()) {
+        for (int iter = 0; iter < 60; ++iter) {
+            int np = 2 + int(rng() % 4); // 2..5
+            int nt = 3 + int(rng() % 3); // 3..5
+            auto pattern = random_symmetric_graph(random_permutation(np, rng), (rng() % 100) / 100.0, 0.3, family, rng);
+            auto target = random_symmetric_graph(random_permutation(nt, rng), (50 + rng() % 50) / 100.0, 0.5, family, rng);
+
+            for (bool induced : {false, true}) {
+                auto expected = brute_force_solutions(pattern, target, true, false, induced);
+                for (int search = 0; search < 8; ++search) {
+                    auto params = make_params(Injectivity::Injective, induced);
+                    auto options = randomise_search(params, rng);
+                    params.count_solutions = true;
+                    params.pattern_symmetries = Symmetries::Order;
+                    if (! induced && search % 2) {
+                        params.restarts_schedule = make_unique<NoRestartsSchedule>();
+                        params.split_components = std::array{1ull, 4ull, 1000000ull}[rng() % 3];
+                        options += " split";
+                        if (rng() % 2) {
+                            params.split_table_limit = rng() % 10;
+                            params.split_pair_limit = 10;
+                            params.split_waste_percent = 100;
+                            options += " limits";
+                        }
+                    }
+                    else if (0 == search) {
+                        params.staged = false;
+                        params.n_threads = 3;
+                        params.restarts_schedule = make_unique<GeometricRestartsSchedule>(1.0, 1.0);
+                        options += " threads";
+                    }
+                    INFO("family " << family.name() << ", iteration " << iter << ", induced=" << induced
+                                   << ", options:" << options
+                                   << "\n  pattern:" << describe(pattern)
+                                   << "\n  target:" << describe(target)
+                                   << "\n  oracle=" << expected.size());
+                    auto result = solve_homomorphism_problem(pattern, target, params);
+                    CHECK(result.complete);
+                    CHECK(result.solution_count == loooong{static_cast<unsigned long>(expected.size())});
+                    ordered += stat(result, "pattern_orbits_ordered") > 0;
+                    several_orbits += stat(result, "pattern_orbits_ordered") > 1;
+                    with_solutions += stat(result, "pattern_orbits_ordered") > 0 && ! expected.empty();
+                }
+            }
+        }
+    }
+
+    INFO("ordered=" << ordered << ", several orbits=" << several_orbits << ", with solutions=" << with_solutions);
+    CHECK(ordered > 1000);
+    CHECK(several_orbits > 200);
+    CHECK(with_solutions > 500);
+}
+
 TEST_CASE("symmetries refuse what they cannot be used with")
 {
     InputGraph pattern{3, false, false}, target{4, false, false};
@@ -1447,4 +1507,45 @@ TEST_CASE("symmetries refuse what they cannot be used with")
     auto occurs_less = with_symmetries();
     occurs_less.target_occur_less_constraints.emplace_back("0", "2");
     CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, occurs_less), UnsupportedConfiguration);
+}
+
+TEST_CASE("ordering by symmetries refuses what it cannot be used with")
+{
+    InputGraph pattern{3, false, false}, target{4, false, false};
+    pattern.add_edge(0, 1);
+    pattern.add_edge(1, 2);
+    target.add_edge(0, 1);
+    target.add_edge(1, 2);
+
+    auto ordering = [&] {
+        auto params = make_params(Injectivity::Injective, false);
+        params.count_solutions = true;
+        params.pattern_symmetries = Symmetries::Order;
+        return params;
+    };
+
+    auto plain = ordering();
+    CHECK(solve_homomorphism_problem(pattern, target, plain).solution_count == loooong{2});
+
+    for (int what = 0; what < 11; ++what) {
+        INFO("what=" << what);
+        auto params = ordering();
+        switch (what) {
+        case 0: params.count_solutions = false; break;
+        case 1: params.injectivity = Injectivity::NonInjective; break;
+        case 2: params.injectivity = Injectivity::LocallyInjective; break;
+        case 3: params.target_symmetries = Symmetries::Delete; break;
+        case 4:
+            params.pattern_symmetries = Symmetries::Ignore;
+            params.target_symmetries = Symmetries::Order;
+            break;
+        case 5: params.proof_options = ProofOptions{}; break;
+        case 6: params.enumerate_callback = [](const VertexToVertexMapping &) { return true; }; break;
+        case 7: params.sample_solutions = 1; break;
+        case 8: params.assumptions.emplace_back("0", "0"); break;
+        case 9: params.pattern_less_constraints.emplace_back("0", "2"); break;
+        case 10: params.target_occur_less_constraints.emplace_back("0", "2"); break;
+        }
+        CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
+    }
 }

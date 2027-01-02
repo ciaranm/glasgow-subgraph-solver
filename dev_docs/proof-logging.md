@@ -52,6 +52,9 @@ tagged formula that `count_statement --opb` writes for the statement. See
 VeriPB has no conclusion that says how some of the solutions were picked. The solver does check
 each solution in the sample against the graphs, as it does any other.
 
+`--pattern-symmetries order` changes the variables before the search, so that after that, the names
+and labels that `Proof` gives are not those of the model. Ask it for them, instead of building them.
+See [symmetry-handling.md](symmetry-handling.md#counting-proofs-by-ordering-the-pattern). Otherwise,
 `--pattern-symmetries` and `--target-symmetries` derive their deletions with the dominance rule, which makes the proofs
 different in four ways. See [symmetry-handling.md](symmetry-handling.md#proofs).
 

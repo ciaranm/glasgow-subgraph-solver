@@ -425,6 +425,7 @@ TEST_CASE("a statement goes to its file as it is written, except for what may be
     const int n = 20000;
     {
         innards::SplitProof split_proof{nullptr, nullptr, 2, n, file, true, 1ull << 30};
+        split_proof.begin({});
         for (int i = 0; i < n; ++i)
             split_proof.cube({{0, i}});
         auto before = size();

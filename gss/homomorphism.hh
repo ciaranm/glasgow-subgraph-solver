@@ -39,7 +39,15 @@ namespace gss
         Delete,
 
         /// Likewise, but leave the domains alone, and do not branch on the images.
-        Skip
+        Skip,
+
+        /// For the pattern, and counting injective mappings. Before searching, for enough vertices
+        /// to fix all the others, say that each is mapped to an earlier target vertex than the
+        /// rest of its orbit under those that fix the vertices before it. Every solution
+        /// then counts for as many as there are automorphisms. This goes with everything that
+        /// less-constraints do, and with splitting into components, and has proofs, through a
+        /// counting statement.
+        Order
     };
 
     struct HomomorphismParams
@@ -173,8 +181,8 @@ namespace gss
         std::vector<std::pair<std::string, std::string>> assumptions;
 
         /// Experimental: use the pattern's automorphisms. Not with assumptions or less-constraints.
-        /// When counting, this has to be Delete, and only for a plain sequential search, without
-        /// proof logging.
+        /// When counting, this can be Delete, but only for a plain sequential search, without
+        /// proof logging, or Order, which is only for counting.
         Symmetries pattern_symmetries = Symmetries::Ignore;
 
         /// With pattern_symmetries, use all the automorphisms that fix the decided vertices.

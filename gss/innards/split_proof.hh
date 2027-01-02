@@ -63,8 +63,11 @@ namespace gss::innards
         auto proving() const -> bool;
 
         // Copy each assignment variable to the statement's own, and move the preserved set
-        // across. Call once, at level 0, before searching.
-        auto begin() -> void;
+        // across. Call once, at level 0, before searching. Each of the sizes is for another
+        // variable of the statement's, after the pattern vertices, that can take that many values
+        // whatever the solution is. With a proof, it has to say already that each takes
+        // exactly one (see HomomorphismProofs::prove_pattern_order).
+        auto begin(const std::vector<int> & free_choices) -> void;
 
         // Statement nodes. The same arguments can give the same node again, so a node may have
         // several parents. A conjunction or disjunction of one node is that node. The

@@ -301,7 +301,7 @@ namespace gss::innards
 
         unsigned pattern_words, target_words;
 
-        // For each pattern vertex, its neighbours in either direction.
+        // For each pattern vertex, those it is related to: see pattern_related_row.
         vector<Word> rows;
 
         vector<Word> unvisited, images, in_some, in_two;
@@ -318,8 +318,7 @@ namespace gss::innards
             component(model.pattern_size)
         {
             for (unsigned v = 0; v < model.pattern_size; ++v) {
-                auto row = model.pattern_graph_row(0, v);
-                row |= model.pattern_in_neighbour_row(v);
+                auto row = model.pattern_related_row(v);
                 std::copy(row.words(), row.words() + pattern_words, rows.begin() + v * pattern_words);
             }
         }
@@ -700,7 +699,7 @@ auto HomomorphismSearcher::count_last_vertex(HomomorphismAssignments & assignmen
 {
     // Every constraint between the last vertex and an assigned one has been propagated into
     // its domain. Splitting refuses everything that is not propagated that way (induced
-    // mappings, local injectivity, less-constraints, and the nogoods that restarts post), so
+    // mappings, local injectivity, occur less than constraints, and the nogoods that restarts post), so
     // each value is a solution: this is what branching on it would find, one child per
     // value, without the children. With a table, the values in the clash set are counted one
     // by one and the rest together.
@@ -776,7 +775,12 @@ auto HomomorphismSearcher::add_extra_stats(std::list<std::string> & stats) const
 {
     if (_record_filter_activations)
         _filter_activations.add_search_stats(stats);
-    if (Symmetries::Ignore != params.pattern_symmetries) {
+    if (Symmetries::Order == params.pattern_symmetries) {
+        stats.push_back("pattern_orbits_ordered = " + to_string(model.pattern_orbits_to_order.size()));
+        stats.push_back("pattern_less_than_constraints = " + to_string(model.pattern_less_thans_in_convenient_order.size()));
+        stats.push_back("pattern_automorphisms_time_us = " + to_string(model.pattern_automorphisms_time.count()));
+    }
+    else if (Symmetries::Ignore != params.pattern_symmetries) {
         stats.push_back("pattern_automorphism_generators = " + to_string(model.pattern_automorphisms.size()));
         stats.push_back("pattern_automorphisms_time_us = " + to_string(model.pattern_automorphisms_time.count()));
     }
@@ -784,7 +788,7 @@ auto HomomorphismSearcher::add_extra_stats(std::list<std::string> & stats) const
         stats.push_back("target_automorphism_generators = " + to_string(model.target_automorphisms.size()));
         stats.push_back("target_automorphisms_time_us = " + to_string(model.target_automorphisms_time.count()));
     }
-    if (Symmetries::Ignore != params.pattern_symmetries || Symmetries::Ignore != params.target_symmetries) {
+    if (_pattern_orbits || _target_orbits || (Symmetries::Order != params.pattern_symmetries && Symmetries::Ignore != params.pattern_symmetries) || Symmetries::Ignore != params.target_symmetries) {
         stats.push_back("symmetry_orbits_time_us = " + to_string(std::chrono::duration_cast<std::chrono::microseconds>(_symmetry_orbits_time).count()));
         if (Symmetries::Skip == params.pattern_symmetries || Symmetries::Skip == params.target_symmetries)
             stats.push_back("symmetry_skipped_branches = " + to_string(_symmetry_skipped_branches));
@@ -1268,7 +1272,7 @@ auto HomomorphismSearcher::worth_splitting(const Domains & domains) -> optional<
     if (n_unassigned < 2)
         return nullopt;
 
-    // Edges in either direction join a component.
+    // Edges in either direction join a component, and so do less than constraints.
     int n_components = 0;
     for (auto & d : domains) {
         if (d.fixed || ! (s.unvisited[d.v / bpw] & (Word{1} << (d.v % bpw))))
@@ -1372,8 +1376,8 @@ auto HomomorphismSearcher::split_into_components(
     // Every constraint between an assigned and an unassigned vertex has already been
     // propagated into the domains, so what is left is the constraints among the unassigned
     // vertices. Those inside a connected component are the component's own business. Between
-    // two components there are no edges, and since induced mappings are refused, the only
-    // constraint left is injectivity: two vertices may not share an image. So the
+    // two components there are no edges or less than constraints, and since induced mappings are
+    // refused, the only constraint left is injectivity: two vertices may not share an image. So the
     // solutions below this node are the combinations of one solution per component in which
     // no two such vertices clash, and each component can be searched on its own, keeping only
     // each solution's footprint, which is enough to tell which combinations clash.
@@ -1413,7 +1417,7 @@ auto HomomorphismSearcher::split_into_components(
             unassigned_mask.set(d.v);
         }
 
-    // edges in either direction join a component
+    // edges in either direction join a component, and so do less than constraints
     vector<int> component(model.pattern_size, -1);
     int n_components = 0;
     SVOBitset unvisited = unassigned_mask;
@@ -1427,8 +1431,7 @@ auto HomomorphismSearcher::split_into_components(
         while (! todo.empty()) {
             auto v = todo.back();
             todo.pop_back();
-            auto row = model.pattern_graph_row(0, v);
-            row |= model.pattern_in_neighbour_row(v);
+            auto row = model.pattern_related_row(v);
             row &= unvisited;
             unvisited.intersect_with_complement(row);
             for (auto w : row) {

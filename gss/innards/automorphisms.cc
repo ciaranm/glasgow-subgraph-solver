@@ -369,3 +369,20 @@ auto StabiliserOrbits::orbit_with_representatives(const vector<unsigned> & fixed
     result.erase(result.begin());
     return result;
 }
+
+auto gss::innards::orbits_in_stabiliser_chain(const InputGraph & graph) -> vector<OrbitInChain>
+{
+    vector<OrbitInChain> result;
+    auto generators = automorphism_generators(graph);
+    if (generators.empty())
+        return result;
+
+    vector<unsigned> order(graph.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](unsigned a, unsigned b) { return graph.degree(int(a)) > graph.degree(int(b)); });
+
+    PermutationGroup group(unsigned(graph.size()), generators, 40, order);
+    for (auto & [vertex, others] : group.orbits_along_base())
+        result.push_back(OrbitInChain{vertex, move(others)});
+    return result;
+}

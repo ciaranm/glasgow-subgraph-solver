@@ -52,10 +52,13 @@ apart matters:
 | `--sample-solutions` with `--decomposition` | Sampling solutions cannot be used with decomposition |
 | `--sample-seed` without `--sample-solutions` | `--sample-seed needs --sample-solutions` |
 | `--pattern-symmetries skip` or `--target-symmetries skip` when counting | Counting with symmetries has to delete… |
-| either when counting, with `--prove` | Proof logging cannot yet be used when counting with symmetries |
-| either when counting, with restarts, `--staged` or threads | …needs a sequential search without restarts or staging… |
-| either when counting, with `--split-components` | …cannot yet be used with splitting into components |
+| either as `delete`, when counting, with `--prove` | Proof logging cannot be used when counting with symmetries by deleting |
+| either as `delete`, when counting, with restarts, `--staged` or threads | …needs a sequential search without restarts or staging… |
+| either as `delete`, when counting, with `--split-components` | …by deleting cannot be used with splitting into components |
 | either when counting, with `--print-all-solutions`, `--solution-limit` or `--sample-solutions` | …does not visit every solution… |
+| `--target-symmetries order` | Only the pattern's symmetries can be used by ordering |
+| `--pattern-symmetries order` when not counting, or not injective, or with `--target-symmetries` | …is only for counting, …needs injectivity, …cannot be used with the target's symmetries |
+| `--pattern-symmetries order` with `--prove`, without `--split-statement` | …needs a counting statement |
 | either with `--assume` | …which are not symmetric |
 | either with less-constraints | …cannot be used with less-constraints |
 | one of them `delete` and the other `skip` | …cannot be used in different ways |
@@ -223,7 +226,7 @@ Not covered, and worth deciding on separately:
   in every family, injective and non-injective, instead, with the filters at their
   defaults. It refuses local injectivity.
 - **`--pattern-symmetries`** and **`--target-symmetries`** are not columns, because when counting they are refused with
-  restarts, staging and skipping, which would leave many of the rows testing nothing. A second case in
+  restarts, staging and skipping, which would leave many of the rows testing nothing. (`order` is not, but is only for counting injective mappings.) A second case in
   the same file runs every row with each way of using them that it allows, and `random_homomorphism_test.cc` has instances whose
   graphs are made to be symmetric.
 - **Mixed instances**, as above.

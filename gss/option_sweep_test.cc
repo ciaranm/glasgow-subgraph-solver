@@ -758,6 +758,16 @@ TEST_CASE("option sweep: symmetries do not change the answer")
                 if (! baselines.contains(key))
                     baselines.emplace(key, solve(pattern, target, make_baseline_params(row)));
 
+                // ordering is only for counting injective mappings, but for that it goes with everything here
+                if (auto params = make_params(row); params.count_solutions && Injectivity::Injective == params.injectivity) {
+                    params.pattern_symmetries = Symmetries::Order;
+                    INFO("config " << encode(row) << " (" << describe(row) << "), ordering"
+                                   << "\n  family " << families[f].name << ", instance " << i
+                                   << "\n  pattern:" << describe(pattern)
+                                   << "\n  target: " << describe(target));
+                    CHECK(solve(pattern, target, params).count == baselines.at(key).count);
+                }
+
                 for (auto symmetries : {Symmetries::Delete, Symmetries::Skip})
                     for (auto [of_pattern, of_target, exact] : {tuple{true, false, true}, tuple{false, true, true}, tuple{true, true, false}}) {
                         auto params = make_params(row);

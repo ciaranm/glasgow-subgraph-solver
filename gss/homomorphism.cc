@@ -845,8 +845,10 @@ namespace
             // emission (Phase 5 cost ordering): the cheap concluding steps above run first
             // and, on an easy refutation, pay nothing for them. We have reached search, so
             // emit them now -- before prepare()'s degree pols cite the @adj labels.
-            if (ctx.hom_proofs)
+            if (ctx.hom_proofs) {
+                ctx.hom_proofs->prove_pattern_order(model.pattern_orbits_to_order);
                 ctx.hom_proofs->derive_loop_fixed_adjacencies();
+            }
 
             if (! model.prepare()) {
                 HomomorphismResult result;
@@ -872,8 +874,11 @@ namespace
             // With a counting statement, the search writes it and proves the count by it,
             // instead of logging each solution.
             auto * const split_proof = ctx.split_proof;
+            vector<int> orbit_sizes;
+            for (auto & orbit : model.pattern_orbits_to_order)
+                orbit_sizes.push_back(orbit.others.size() + 1);
             if (split_proof)
-                split_proof->begin();
+                split_proof->begin(orbit_sizes);
 
             // Without splitting, every solution is visited, so a sample is picked as they go by.
             optional<SolutionReservoir> reservoir;
@@ -898,6 +903,10 @@ namespace
                 ThreadedSolver solver(ctx.state, params, proof, n_threads, reservoir_if_any);
                 result = solver.solve();
             }
+
+            // each solution found stands for this many
+            for (auto & size : orbit_sizes)
+                result.solution_count *= loooong{size};
 
             if (split_proof) {
                 if (statement_root) {
@@ -999,22 +1008,38 @@ auto gss::solve_homomorphism_problem(
             throw UnsupportedConfiguration{"Splitting into components cannot be used with less-constraints"};
     }
 
+    // Putting the images of the pattern's vertices in order is a constraint like any other, except
+    // that every solution then stands for the same number of others. That is only so if
+    // the vertices of an orbit have different images.
+    if (Symmetries::Order == params.target_symmetries)
+        throw UnsupportedConfiguration{"Only the pattern's symmetries can be used by ordering"};
+    if (Symmetries::Order == params.pattern_symmetries) {
+        if (! params.count_solutions)
+            throw UnsupportedConfiguration{"Ordering by the pattern's symmetries is only for counting"};
+        if (Injectivity::Injective != params.injectivity)
+            throw UnsupportedConfiguration{"Ordering by the pattern's symmetries needs injectivity"};
+        if (Symmetries::Ignore != params.target_symmetries)
+            throw UnsupportedConfiguration{"Ordering by the pattern's symmetries cannot be used with the target's symmetries"};
+        if (params.proof_options && ! params.split_statement)
+            throw UnsupportedConfiguration{"Proof logging when ordering by the pattern's symmetries needs a counting statement"};
+    }
+
     // What symmetry deletes is implied, so it goes with anything else that is, and that only
     // leaves out what is not implied or not symmetric.
     if (Symmetries::Ignore != params.pattern_symmetries || Symmetries::Ignore != params.target_symmetries) {
         // When counting, it is not implied: each solution found counts for those deleted because of
         // it. So every one has to be found exactly once, in one search, and there is only the count.
-        if (params.count_solutions) {
+        if (params.count_solutions && (params.enumerate_callback || params.sample_solutions))
+            throw UnsupportedConfiguration{"Counting with symmetries does not visit every solution, so it cannot print or sample them, or stop at a limit"};
+        if (params.count_solutions && Symmetries::Order != params.pattern_symmetries) {
             if (Symmetries::Skip == params.pattern_symmetries || Symmetries::Skip == params.target_symmetries)
                 throw UnsupportedConfiguration{"Counting with symmetries has to delete, because propagation could find a solution that is only skipped"};
             if (params.proof_options)
-                throw UnsupportedConfiguration{"Proof logging cannot yet be used when counting with symmetries"};
+                throw UnsupportedConfiguration{"Proof logging cannot be used when counting with symmetries by deleting"};
             if (1 != params.n_threads || params.staged || params.restarts_schedule->might_restart())
                 throw UnsupportedConfiguration{"Counting with symmetries needs a sequential search without restarts or staging, use --restarts none"};
             if (params.split_components)
-                throw UnsupportedConfiguration{"Counting with symmetries cannot yet be used with splitting into components"};
-            if (params.enumerate_callback || params.sample_solutions)
-                throw UnsupportedConfiguration{"Counting with symmetries does not visit every solution, so it cannot print or sample them, or stop at a limit"};
+                throw UnsupportedConfiguration{"Counting with symmetries by deleting cannot be used with splitting into components"};
         }
         if (Symmetries::Ignore != params.pattern_symmetries && Symmetries::Ignore != params.target_symmetries &&
             params.pattern_symmetries != params.target_symmetries)

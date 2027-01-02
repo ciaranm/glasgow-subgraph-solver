@@ -75,7 +75,8 @@ homomorphism variants are all configurations of it.
   an `InputGraph`'s automorphisms, and orbits under those that fix some of the vertices. Only
   `automorphisms.cc` includes dejavu, and every generator it gives is checked against the graph. See
   [symmetry-handling.md](symmetry-handling.md). `innards/refutation_order.{hh,cc}` writes the order
-  that the proofs of it need.
+  that the proofs of it need, and `innards/pattern_order_proof.{hh,cc}` is the proof for counting with the
+  pattern's images put in order.
 - **`HomomorphismDomain`** (`innards/homomorphism_domain.hh`) is one CP variable's domain: an
   `SVOBitset` of still-possible target vertices plus bookkeeping.
 - **`HomomorphismSearcher`** (`innards/homomorphism_searcher.{hh,cc}`) is the backtracking engine:

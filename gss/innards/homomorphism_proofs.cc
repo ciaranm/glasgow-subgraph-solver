@@ -1,6 +1,8 @@
 #include <gss/clique.hh>
+#include <gss/counting_statement.hh>
 #include <gss/innards/graph_traits.hh>
 #include <gss/innards/homomorphism_proofs.hh>
+#include <gss/innards/pattern_order_proof.hh>
 
 #include <algorithm>
 #include <chrono>
@@ -28,6 +30,8 @@ using std::pair;
 using std::set;
 using std::shared_ptr;
 using std::string;
+using std::to_string;
+using std::tuple;
 using std::vector;
 
 using std::chrono::steady_clock;
@@ -1572,7 +1576,7 @@ auto HomomorphismProofs::emit_model(const InputGraph & pattern, const InputGraph
     // declare the projected set (the assignment variables) so the proof's
     // solution count is in terms of the high-level mapping. Symmetries are for deciding, where
     // there is no count, and a witness that permutes these variables could not preserve them.
-    if (Symmetries::Ignore == params.pattern_symmetries && Symmetries::Ignore == params.target_symmetries)
+    if ((Symmetries::Ignore == params.pattern_symmetries || Symmetries::Order == params.pattern_symmetries) && Symmetries::Ignore == params.target_symmetries)
         _proof->emit_preserved_assignment_variables();
     else
         _proof->allow_images();
@@ -1588,6 +1592,78 @@ auto HomomorphismProofs::emit_model(const InputGraph & pattern, const InputGraph
         _proof->emit_proof_directive("% assuming " + _pattern_names[p] + " maps to " + _target_names[t]);
         _proof->emit_proof_line("a 1 x" + _proof->variable_name(p, t) + " >= 1 ;");
     }
+}
+
+auto HomomorphismProofs::prove_pattern_order(const vector<OrbitInChain> & orbits) -> void
+{
+    if (orbits.empty())
+        return;
+    int pattern_size = _pattern_names.size(), target_size = _target_names.size();
+
+    auto variables = [&](const string & prefix) {
+        vector<vector<string>> result(pattern_size);
+        for (int p = 0; p < pattern_size; ++p)
+            for (int t = 0; t < target_size; ++t)
+                result[p].push_back(prefix + _pattern_names[p] + "_" + _target_names[t]);
+        return result;
+    };
+
+    MappingConstraints constraints;
+    constraints.variables = variables("x");
+    for (int p = 0; p < pattern_size; ++p) {
+        constraints.at_least_one_value.push_back(_proof->at_least_one_value_label(p));
+        constraints.at_most_one_value.push_back(_proof->at_most_one_value_label(p));
+    }
+    for (int t = 0; t < target_size; ++t)
+        constraints.injectivity.push_back(_proof->injectivity_label(t));
+
+    map<tuple<long, int, int>, int> implications;
+    auto implications_for = [&](long slot, int p, int q) -> MappingConstraints::Implications & {
+        auto [where, inserted] = implications.emplace(tuple{slot, p, q}, constraints.implications.size());
+        if (inserted)
+            constraints.implications.push_back(MappingConstraints::Implications{p, q, slot, vector<string>(target_size), vector<const vector<long> *>(target_size, nullptr)});
+        return constraints.implications[where->second];
+    };
+    for (auto & row : _model_adjacency_labels) {
+        auto & to = implications_for(row.slot, row.p, row.q);
+        to.rows[row.t] = row.label;
+        to.permitted[row.t] = &model_adjacency_permitted(row);
+    }
+
+    _values_below.resize(target_size);
+    _values_above.resize(target_size);
+    LowestInOrbit lowest{AdjacencyProofLines::below_slot, AdjacencyProofLines::above_slot, {}, {}};
+    for (int t = 0; t < target_size; ++t) {
+        for (int u = 0; u < t; ++u)
+            _values_below[t].push_back(u);
+        for (int u = t + 1; u < target_size; ++u)
+            _values_above[t].push_back(u);
+        lowest.below.push_back(&_values_below[t]);
+        lowest.above.push_back(&_values_above[t]);
+    }
+
+    for (unsigned i = 0; i < orbits.size(); ++i) {
+        vector<string> index;
+        for (unsigned j = 0; j <= orbits[i].others.size(); ++j)
+            index.push_back(counting_variable_name(pattern_size + i, j));
+        constraints = prove_lowest_in_orbit(*_proof, constraints, orbits[i], variables("xo" + to_string(i + 1) + "_"), index, lowest, to_string(i + 1));
+    }
+
+    // from here on, everything is about the new variables
+    auto names = constraints.variables;
+    for (auto & by_value : names)
+        for (auto & name : by_value)
+            name = name.substr(1);
+    _proof->change_assignment_variables(names, constraints.at_least_one_value, constraints.at_most_one_value, constraints.injectivity);
+
+    for (auto & row : _model_adjacency_labels) {
+        row.label = constraints.implications[implications.at(tuple{row.slot, row.p, row.q})].rows[row.t];
+        _adjacency.labels.at(tuple<long, long, long, long>{row.slot, row.p, row.q, row.t}) = row.label;
+    }
+    for (auto & from : constraints.implications)
+        if (from.kind == AdjacencyProofLines::below_slot || from.kind == AdjacencyProofLines::above_slot)
+            for (int t = 0; t < target_size; ++t)
+                _model_adjacency_labels.push_back(ModelAdjacencyRow{from.p, t, from.q, from.kind, from.rows[t]});
 }
 
 auto HomomorphismProofs::derive_loop_fixed_adjacencies() -> void
@@ -1634,7 +1710,8 @@ auto HomomorphismProofs::derive_loop_fixed_adjacencies() -> void
             continue;
         if (std::find(pit->second.begin(), pit->second.end(), t) == pit->second.end())
             continue; // t is not a neighbour of itself: no loop term to cancel
-        auto loop_free = label + "_loopfree";
+        // (this has a line number instead of a label after prove_pattern_order)
+        auto loop_free = (label[0] == '@' ? label : "@line" + label) + "_loopfree";
         std::string line = loop_free + " rup 1 ~x" + _proof->variable_name(p, t);
         for (auto & u : pit->second)
             if (u != t)
@@ -2014,6 +2091,10 @@ auto HomomorphismProofs::clique_shortcut_non_edge(const InputGraph & pattern, co
 
 auto HomomorphismProofs::model_adjacency_permitted(const ModelAdjacencyRow & row) const -> const std::vector<long> &
 {
+    if (AdjacencyProofLines::below_slot == row.slot)
+        return _values_below[row.t];
+    if (AdjacencyProofLines::above_slot == row.slot)
+        return _values_above[row.t];
     return _adjacency.permitted.at(std::tuple<long, long, long, long>{row.slot, row.p, row.q, row.t});
 }
 

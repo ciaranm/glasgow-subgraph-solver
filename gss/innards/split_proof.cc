@@ -351,7 +351,8 @@ struct SplitProof::Imp
             for (auto & [u, t] : node.assignment)
                 result[u].insert(t);
             for (auto & u : node.variables)
-                result[u].insert(node.values.begin(), node.values.end());
+                if (u < pattern_size)
+                    result[u].insert(node.values.begin(), node.values.end());
             for (auto & c : node.children)
                 if (! seen[c]) {
                     seen[c] = 1;
@@ -475,12 +476,38 @@ SplitProof::SplitProof(const shared_ptr<Proof> & proof, HomomorphismProofs * hom
     else
         // with nowhere to put it, a stream does not turn anything into text
         _imp->writer_stream.rdbuf(nullptr);
-    _imp->statement.domain_sizes.assign(pattern_size, target_size);
+}
+
+SplitProof::~SplitProof()
+{
+    // an incomplete statement, or none at all because there were no solutions, is not left
+    // lying around to be mistaken for a real one
+    if (_imp->statement_file && ! _imp->finished) {
+        _imp->statement_stream.close();
+        std::remove(_imp->statement_file->c_str());
+    }
+}
+
+auto SplitProof::add_stats(std::list<string> & stats) const -> void
+{
+    stats.push_back("statement_nodes = " + to_string(_imp->writer->number_of_nodes()));
+    stats.push_back("statement_nodes_shared = " + to_string(_imp->nodes_shared));
+}
+
+auto SplitProof::proving() const -> bool
+{
+    return bool(_imp->proof);
+}
+
+auto SplitProof::begin(const vector<int> & free_choices) -> void
+{
+    _imp->statement.domain_sizes.assign(_imp->pattern_size, _imp->target_size);
+    _imp->statement.domain_sizes.insert(_imp->statement.domain_sizes.end(), free_choices.begin(), free_choices.end());
     _imp->writer.emplace(_imp->writer_stream, _imp->statement.domain_sizes);
     // Without a proof, the statement is only written or kept, as a compressed form of the
     // solutions.
     if (! _imp->proof) {
-        if (keep_statement)
+        if (_imp->keep_statement)
             _imp->writer->set_observer([this](int, const CountingNode & node) {
                 _imp->statement.nodes.push_back(CountingNode{node.kind, 0, node.assignment, node.children, node.variables, node.values});
             });
@@ -515,33 +542,7 @@ SplitProof::SplitProof(const shared_ptr<Proof> & proof, HomomorphismProofs * hom
             imp->separators.erase(i);
         });
     });
-}
 
-SplitProof::~SplitProof()
-{
-    // an incomplete statement, or none at all because there were no solutions, is not left
-    // lying around to be mistaken for a real one
-    if (_imp->statement_file && ! _imp->finished) {
-        _imp->statement_stream.close();
-        std::remove(_imp->statement_file->c_str());
-    }
-}
-
-auto SplitProof::add_stats(std::list<string> & stats) const -> void
-{
-    stats.push_back("statement_nodes = " + to_string(_imp->writer->number_of_nodes()));
-    stats.push_back("statement_nodes_shared = " + to_string(_imp->nodes_shared));
-}
-
-auto SplitProof::proving() const -> bool
-{
-    return bool(_imp->proof);
-}
-
-auto SplitProof::begin() -> void
-{
-    if (! _imp->proof)
-        return;
     auto & proof = *_imp->proof;
 
     // Each y_p_t is a copy of x_p_t, and joins the preserved set. (The x side leaves it in
@@ -1432,6 +1433,20 @@ auto SplitProof::statement() const -> const CountingStatement &
 
 auto SplitProof::finish(int root) -> void
 {
+    // Everything so far goes with every value of each of the free choices.
+    vector<int> parts{root};
+    for (int v = _imp->pattern_size; v < std::ssize(_imp->statement.domain_sizes); ++v) {
+        vector<int> values(_imp->statement.domain_sizes[v]);
+        std::iota(values.begin(), values.end(), 0);
+        auto node = distinct({v}, values);
+        if (_imp->proof) {
+            rup({_imp->sub_gates[_imp->in_set_gates.at(pair{v, values})].name}, true);
+            rup({g(node)}, true);
+        }
+        parts.push_back(node);
+    }
+    root = conjunction(move(parts));
+
     _imp->writer->finish(root);
     if (_imp->statement_file) {
         _imp->statement_stream.close();

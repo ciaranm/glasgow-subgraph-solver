@@ -1230,6 +1230,30 @@ auto Proof::begin_deletion_subproof(const string & deletion) -> long
     return ++_imp->proof_line;
 }
 
+auto Proof::begin_subproof(const string & line) -> long
+{
+    return begin_deletion_subproof(line);
+}
+
+auto Proof::end_subproof_with_result() -> long
+{
+    *_imp->proof_stream << "qed : -1 ;\n";
+    return ++_imp->proof_line;
+}
+
+auto Proof::change_assignment_variables(const vector<vector<string>> & names, const vector<string> & at_least_one_value,
+    const vector<string> & at_most_one_value, const vector<string> & injectivity) -> void
+{
+    for (auto & [assignment, name] : _imp->variable_mappings)
+        name = names.at(assignment.first).at(assignment.second);
+    for (auto & [p, label] : _imp->at_least_one_value_constraints)
+        label = at_least_one_value.at(p);
+    for (auto & [p, label] : _imp->at_most_one_value_constraints)
+        label = at_most_one_value.at(p);
+    for (auto & [t, label] : _imp->injectivity_constraints)
+        label = injectivity.at(t);
+}
+
 auto Proof::at_level_zero(const function<void()> & f) -> void
 {
     auto level = _imp->active_level;

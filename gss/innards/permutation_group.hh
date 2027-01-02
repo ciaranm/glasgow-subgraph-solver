@@ -69,7 +69,9 @@ namespace gss::innards
         /// Stop adding random elements once this many in a row were there already. If that is not
         /// everything, it is at most half of the group, so for elements chosen uniformly this is
         /// wrong with probability at most one in 2^this.
-        PermutationGroup(unsigned degree, const std::vector<Permutation> & generators, unsigned random_elements_to_be_convinced = 40);
+        /// The base starts with these points, if there are any.
+        PermutationGroup(unsigned degree, const std::vector<Permutation> & generators, unsigned random_elements_to_be_convinced = 40,
+            const std::vector<unsigned> & base = {});
 
         /// Check that nothing is missing, without relying on anything random, and add whatever is.
         /// This can take much longer than making the structure did.
@@ -91,6 +93,12 @@ namespace gss::innards
 
         /// Generators for the group, not necessarily those it was made from.
         auto generators() const -> std::vector<Permutation>;
+
+        /// For each base point in turn, the rest of its orbit under elements that fix those before
+        /// it, with one of those for each that takes the base point there. Those with nothing else in
+        /// their orbit are left out. The elements used for each generate a subgroup of what those for
+        /// the one before do, even if the structure is not complete.
+        auto orbits_along_base() const -> std::vector<std::pair<unsigned, std::vector<std::pair<unsigned, Permutation>>>>;
 
         /// The subgroup of elements that fix this point.
         auto stabiliser(unsigned point) const -> PermutationGroup;

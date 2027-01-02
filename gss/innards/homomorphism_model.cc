@@ -160,6 +160,8 @@ struct HomomorphismModel::Imp
     // The recoded graphs and everything derived from them (see processed_graphs_data.hh).
     ProcessedGraphsData graphs;
 
+    // for each pattern vertex, those it has a less than constraint with either way, if there are any
+    vector<SVOBitset> pattern_less_than_partners;
     bool has_less_thans = false, has_occur_less_thans = false;
 
     // The supplemental graphs dropped by _drop_useless_supplementals, by name, and by slot
@@ -339,7 +341,18 @@ HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph
         automorphisms = automorphism_generators(graph);
         time = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
     };
-    find_automorphisms(_imp->params.pattern_symmetries, pattern, pattern_automorphisms, pattern_automorphisms_time);
+    if (Symmetries::Order == _imp->params.pattern_symmetries) {
+        auto start = std::chrono::steady_clock::now();
+        pattern_orbits_to_order = orbits_in_stabiliser_chain(pattern);
+        pattern_automorphisms_time = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
+        // (which is a convenient order)
+        for (auto & orbit : pattern_orbits_to_order)
+            for (auto & [other, _] : orbit.others)
+                pattern_less_thans_in_convenient_order.emplace_back(orbit.vertex, other);
+        _imp->has_less_thans = ! pattern_less_thans_in_convenient_order.empty();
+    }
+    else
+        find_automorphisms(_imp->params.pattern_symmetries, pattern, pattern_automorphisms, pattern_automorphisms_time);
     find_automorphisms(_imp->params.target_symmetries, target, target_automorphisms, target_automorphisms_time);
 
     // pattern less than constraints
@@ -369,6 +382,14 @@ HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph
 
             if (loop_detect)
                 throw UnsupportedConfiguration{"Pattern less than constraints form a loop"};
+        }
+    }
+
+    if (_imp->has_less_thans) {
+        _imp->pattern_less_than_partners.assign(pattern_size, SVOBitset{unsigned(pattern_size), 0});
+        for (auto & [a, b] : pattern_less_thans_in_convenient_order) {
+            _imp->pattern_less_than_partners[a].set(b);
+            _imp->pattern_less_than_partners[b].set(a);
         }
     }
 
@@ -1358,6 +1379,15 @@ auto HomomorphismModel::pattern_has_loop(int p) const -> bool
 auto HomomorphismModel::target_has_loop(int t) const -> bool
 {
     return _imp->graphs.target_loops[t];
+}
+
+auto HomomorphismModel::pattern_related_row(int p) const -> SVOBitset
+{
+    auto result = pattern_graph_row(0, p);
+    result |= pattern_in_neighbour_row(p);
+    if (_imp->has_less_thans)
+        result |= _imp->pattern_less_than_partners[p];
+    return result;
 }
 
 auto HomomorphismModel::has_less_thans() const -> bool

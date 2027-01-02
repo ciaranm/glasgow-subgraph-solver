@@ -31,6 +31,7 @@ add_library(glasgow_subgraphs
         innards/homomorphism_proofs.cc
         innards/homomorphism_searcher.cc
         innards/homomorphism_traits.cc
+        innards/pattern_order_proof.cc
         innards/permutation_group.cc
         innards/proof.cc
         innards/refutation_order.cc

@@ -103,6 +103,21 @@ namespace gss::innards
         /// it. This is not kept, since these can be large.
         auto orbit_with_representatives(const std::vector<unsigned> & fixed, unsigned vertex) -> std::vector<std::pair<unsigned, Permutation>>;
     };
+
+    /// A vertex, and the rest of its orbit under the automorphisms that fix every vertex chosen
+    /// before it, each with one of those automorphisms that takes the vertex to it.
+    struct OrbitInChain
+    {
+        unsigned vertex;
+        std::vector<std::pair<unsigned, Permutation>> others;
+    };
+
+    /// Choose vertices, those with the most neighbours first, until fixing all of them leaves only
+    /// the identity. Each orbit has at least two members, and the product of their sizes is the
+    /// number of automorphisms. Counting needs the automorphisms used for each to generate a subgroup
+    /// of what those used for the one before do. They always do, even in the very unlikely event that some
+    /// automorphisms are missed (see PermutationGroup), and then it is only less use.
+    auto orbits_in_stabiliser_chain(const InputGraph & graph) -> std::vector<OrbitInChain>;
 }
 
 #endif

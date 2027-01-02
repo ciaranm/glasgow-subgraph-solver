@@ -3,6 +3,7 @@
 
 #include <gss/formats/input_graph.hh>
 #include <gss/homomorphism.hh>
+#include <gss/innards/automorphisms.hh>
 #include <gss/innards/homomorphism_domain.hh>
 #include <gss/innards/permutation_group.hh>
 #include <gss/innards/proof.hh>
@@ -65,6 +66,10 @@ namespace gss::innards
 
         auto has_less_thans() const -> bool;
         auto has_occur_less_thans() const -> bool;
+
+        // The pattern vertices that this one has an edge in either direction with, or a less than
+        // constraint: everything that it is related to other than by injectivity.
+        auto pattern_related_row(int p) const -> SVOBitset;
         std::vector<std::pair<unsigned, unsigned>> pattern_less_thans_in_convenient_order, target_occur_less_thans_in_convenient_order;
 
         // The params of the same names, decoded.
@@ -74,6 +79,10 @@ namespace gss::innards
         // Generators for the pattern's automorphisms, if we are to use them, and how long they
         // took to find.
         std::vector<Permutation> pattern_automorphisms, target_automorphisms;
+
+        // With Symmetries::Order, in place of the pattern's generators: each vertex has to be at a
+        // lower value than the others in its orbit, which are among pattern_less_thans too.
+        std::vector<OrbitInChain> pattern_orbits_to_order;
         std::chrono::microseconds pattern_automorphisms_time{0}, target_automorphisms_time{0};
 
         HomomorphismModel(const InputGraph & target, const InputGraph & pattern, const HomomorphismParams & params,

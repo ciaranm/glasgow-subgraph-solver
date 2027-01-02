@@ -91,6 +91,27 @@ namespace
                 }
             }
         }
+
+        // the chain's orbits are those under everything that fixes what came before
+        loooong product{1};
+        vector<unsigned> chain;
+        for (auto & orbit : orbits_in_stabiliser_chain(graph)) {
+            set<unsigned> expected, found;
+            for (auto & p : everything)
+                if (p[orbit.vertex] != orbit.vertex && std::all_of(chain.begin(), chain.end(), [&](unsigned f) { return p[f] == f; }))
+                    expected.insert(p[orbit.vertex]);
+            for (auto & [w, p] : orbit.others) {
+                REQUIRE(p[orbit.vertex] == w);
+                REQUIRE(std::binary_search(everything.begin(), everything.end(), p));
+                REQUIRE(std::all_of(chain.begin(), chain.end(), [&](unsigned f) { return p[f] == f; }));
+                REQUIRE(found.insert(w).second);
+            }
+            REQUIRE(! found.empty());
+            REQUIRE(found == expected);
+            product *= loooong{static_cast<unsigned long>(found.size() + 1)};
+            chain.push_back(orbit.vertex);
+        }
+        REQUIRE(product == loooong{static_cast<unsigned long>(everything.size())});
     }
 }
 
@@ -306,4 +327,21 @@ TEST_CASE("what is not an automorphism")
     InputGraph arc{2, false, false, true};
     arc.add_directed_edge(0, 1, "");
     CHECK_FALSE(is_automorphism(arc, {1, 0}));
+}
+
+// Going from one exact stabiliser to the next took 12 seconds for this.
+TEST_CASE("the chain of orbits for a large complete graph")
+{
+    const int size = 100;
+    InputGraph graph{size, false, false};
+    for (int v = 0; v < size; ++v)
+        for (int w = v + 1; w < size; ++w)
+            graph.add_edge(v, w);
+
+    auto chain = orbits_in_stabiliser_chain(graph);
+    REQUIRE(chain.size() == size - 1);
+    for (int v = 0; v < size - 1; ++v) {
+        CHECK(chain[v].vertex == unsigned(v));
+        CHECK(chain[v].others.size() == unsigned(size - 1 - v));
+    }
 }

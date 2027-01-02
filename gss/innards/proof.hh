@@ -150,6 +150,17 @@ namespace gss::innards
         // so that later line numbers stay right.
         auto begin_deletion_subproof(const std::string & deletion) -> long;
 
+        // The same for a line that opens a subproof of a new constraint, "... : subproof". Close it
+        // with end_subproof_with_result, which returns the new constraint's number.
+        auto begin_subproof(const std::string & line) -> long;
+        auto end_subproof_with_result() -> long;
+
+        // From here on, these are the assignment variables (without the x), and what says that an
+        // assignment is an injective mapping, by pattern vertex and by target vertex. Everything
+        // above that gives a name or a label now gives these instead.
+        auto change_assignment_variables(const std::vector<std::vector<std::string>> & names, const std::vector<std::string> & at_least_one_value,
+            const std::vector<std::string> & at_most_one_value, const std::vector<std::string> & injectivity) -> void;
+
         // Run f with the proof at level 0, so that what it emits survives the search's
         // backtracking, and then go back to the active level.
         auto at_level_zero(const std::function<void()> & f) -> void;
