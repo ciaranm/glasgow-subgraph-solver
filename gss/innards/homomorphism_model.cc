@@ -81,7 +81,7 @@ namespace
     auto may_drop_useless_supplementals(const HomomorphismParams & params, const InputGraph & pattern, const InputGraph & target) -> bool
     {
         return ! degree_and_nds_are_exact(params, pattern.size(), target.size()) &&
-            ! supports_clique_size_constraints_on_supplementals(params, pattern.loopy() || target.loopy());
+            ! supports_clique_size_constraints_on_supplementals(params, pattern.loopy() || target.loopy(), pattern.directed() || target.directed());
     }
 
     // How many exact-path graphs to build. Exact-path graph c relates two distinct vertices
@@ -392,7 +392,7 @@ HomomorphismModel::HomomorphismModel(const InputGraph & target, const InputGraph
     }
 
     // set up the clique-size filtering caches
-    init_clique_size_data(_imp->clique_data, params, _imp->graphs.has_loops, max_graphs, pattern.size(), target.size());
+    init_clique_size_data(_imp->clique_data, params, _imp->graphs.has_loops, _imp->graphs.directed, max_graphs, pattern.size(), target.size());
 }
 
 HomomorphismModel::~HomomorphismModel() = default;

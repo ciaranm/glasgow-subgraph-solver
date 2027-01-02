@@ -182,12 +182,12 @@ namespace
 }
 
 auto gss::innards::init_clique_size_data(CliqueSizeData & data, const HomomorphismParams & params,
-    bool has_loops, unsigned max_graphs, unsigned pattern_size, unsigned target_size) -> void
+    bool has_loops, bool directed, unsigned max_graphs, unsigned pattern_size, unsigned target_size) -> void
 {
     if (! supports_clique_size_constraints(params, has_loops))
         return;
 
-    data.max_graphs_for_clique_size_constraints = (supports_clique_size_constraints_on_supplementals(params, has_loops) ? max_graphs : 1);
+    data.max_graphs_for_clique_size_constraints = (supports_clique_size_constraints_on_supplementals(params, has_loops, directed) ? max_graphs : 1);
     for (unsigned g = 0; g < data.max_graphs_for_clique_size_constraints; ++g) {
         data.pattern_cliques_sizes.push_back(vector<int>(pattern_size, 0));
         data.target_cliques_sizes.push_back(vector<int>(target_size, 0));

@@ -239,6 +239,39 @@ TEST_CASE("induced mapping does not misuse the loop or clique shortcuts")
     }
 }
 
+// The pattern's exact-path graph joins 0 to 2 and 1 to 3, as the ends of directed walks, but a
+// locally injective mapping can send 1 and 3 to the same vertex, so those are not cliques whose
+// images are cliques as large.
+TEST_CASE("cliques on supplementals allow for shared images in directed locally injective mappings")
+{
+    auto pattern = read_csv(stringstream{// clang-format off
+R"(0>3
+1>0
+2>1
+3>2
+)"}, // clang-format on
+        "pattern");
+
+    auto target = read_csv(stringstream{// clang-format off
+R"(0>2
+1>2
+2>0
+2>1
+)"}, // clang-format on
+        "target");
+
+    for (bool on_supplementals : {false, true}) {
+        HomomorphismParams params;
+        params.timeout = make_shared<Timeout>(0s);
+        params.restarts_schedule = make_unique<NoRestartsSchedule>();
+        params.injectivity = Injectivity::LocallyInjective;
+        params.clique_size_constraints = true;
+        params.clique_size_constraints_on_supplementals = on_supplementals;
+        params.count_solutions = true;
+        CHECK(solve_homomorphism_problem(pattern, target, params).solution_count == 8);
+    }
+}
+
 TEST_CASE("homomorphism loop shrinking")
 {
     auto pattern = read_csv(stringstream{// clang-format off
