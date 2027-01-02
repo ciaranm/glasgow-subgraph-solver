@@ -127,7 +127,21 @@ namespace gss::innards
         // after all create_cp_variable calls but before finalise_model.
         auto emit_preserved_assignment_variables() -> void;
 
+        // Call this before finalise_model if symmetric images of refuted assignments will be
+        // excluded. Nogoods then stay out of the core, since an image of one does not follow from
+        // what is there, so this is not for counting. The proof is only written when it is
+        // finished (see RefutationOrder), and until then its steps are in a file next to it.
+        auto allow_images() -> void;
+
         auto finalise_model() -> void;
+
+        // The nogood for these decisions was the last thing to be derived, and images of it are
+        // about to be excluded. Returns a number for it.
+        auto refuted(const std::vector<std::pair<int, int>> & decisions) -> int;
+
+        // Exclude the image of something refuted, as the nogood for the images of its decisions.
+        // The permutation is of the pattern vertices, and has to preserve the model.
+        auto exclude_image(int refuted, const std::vector<std::pair<int, int>> & decisions, const std::vector<unsigned> & permutation) -> void;
 
         // Writes a checked deletion that opens a subproof, "del ... : : subproof". VeriPB
         // gives the subproof's negated goal the next constraint number, which this returns,

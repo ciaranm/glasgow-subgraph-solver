@@ -1269,10 +1269,6 @@ TEST_CASE("pattern symmetries refuse what they cannot be used with")
     counting.count_solutions = true;
     CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, counting), UnsupportedConfiguration);
 
-    auto proving = with_symmetries();
-    proving.proof_options = ProofOptions{"should-not-be-written.opb", "should-not-be-written.pbp"};
-    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, proving), UnsupportedConfiguration);
-
     auto assuming = with_symmetries();
     assuming.assumptions.emplace_back("0", "0");
     CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, assuming), UnsupportedConfiguration);

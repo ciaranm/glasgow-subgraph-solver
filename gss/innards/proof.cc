@@ -1,6 +1,8 @@
 #include <gss/innards/proof.hh>
+#include <gss/innards/refutation_order.hh>
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -96,6 +98,11 @@ struct Proof::Imp
     // SplitProof).
     optional<string> split_assumption;
 
+    // If images of what is refuted will be excluded, in which case proof_stream is a file of
+    // steps, with this name, until the proof is finished.
+    optional<RefutationOrder> refutation_order;
+    string steps_filename;
+
     // Every label defined so far, in the model or the proof. VeriPB would let a later line
     // take over a label, silently changing what every later citation of it means, so we
     // never do that: a second definition is a bug, and throws.
@@ -108,6 +115,33 @@ struct Proof::Imp
         auto label = line.substr(0, line.find(' '));
         if (! labels.insert(label).second)
             throw ProofError{"the label " + label + " is defined twice"};
+    }
+
+    auto start_proof(ostream & out) -> void
+    {
+        out << "pseudo-Boolean proof version 3.0\n";
+        out << "f " << nb_constraints << " ;\n";
+    }
+
+    // Nothing is written after this.
+    auto finish_proof() -> void
+    {
+        if (! refutation_order)
+            return;
+
+        if (! proof_stream->flush())
+            throw ProofError{"Error writing proof steps to '" + steps_filename + "'"};
+        proof_stream = make_unique<ofstream>(log_filename);
+        start_proof(*proof_stream);
+        {
+            std::ifstream steps{steps_filename};
+            refutation_order->write_proof(steps, nb_constraints, *proof_stream);
+            if (! steps.eof())
+                throw ProofError{"Error reading proof steps from '" + steps_filename + "'"};
+        }
+        if (! proof_stream->flush())
+            throw ProofError{"Error writing proof file to '" + log_filename + "'"};
+        std::filesystem::remove(steps_filename);
     }
 };
 
@@ -228,15 +262,47 @@ auto Proof::finalise_model() -> void
     if (! *f)
         throw ProofError{"Error writing opb file to '" + _imp->opb_filename + "'"};
 
-    _imp->proof_stream = make_unique<ofstream>(_imp->log_filename);
-
-    *_imp->proof_stream << "pseudo-Boolean proof version 3.0\n";
-
-    *_imp->proof_stream << "f " << _imp->nb_constraints << " ;\n";
+    if (_imp->refutation_order) {
+        _imp->steps_filename = _imp->log_filename + ".steps";
+        _imp->proof_stream = make_unique<ofstream>(_imp->steps_filename);
+    }
+    else {
+        _imp->proof_stream = make_unique<ofstream>(_imp->log_filename);
+        _imp->start_proof(*_imp->proof_stream);
+    }
     _imp->proof_line += _imp->nb_constraints;
 
     if (! *_imp->proof_stream)
-        throw ProofError{"Error writing proof file to '" + _imp->log_filename + "'"};
+        throw ProofError{"Error writing proof file to '" + (_imp->refutation_order ? _imp->steps_filename : _imp->log_filename) + "'"};
+}
+
+auto Proof::allow_images() -> void
+{
+    _imp->refutation_order.emplace();
+}
+
+auto Proof::refuted(const vector<pair<int, int>> & decisions) -> int
+{
+    vector<string> variables;
+    for (auto & [var, val] : decisions)
+        variables.push_back(_imp->variable_mappings.at(pair{var, val}));
+    auto cube = _imp->refutation_order->add_cube(move(variables));
+    at_level_zero([&] {
+        for (auto & line : _imp->refutation_order->lines_for_refuted(cube))
+            emit_proof_line(line);
+    });
+    return cube;
+}
+
+auto Proof::exclude_image(int refuted, const vector<pair<int, int>> & decisions, const vector<unsigned> & permutation) -> void
+{
+    string constraint, witness;
+    for (auto & [var, val] : decisions)
+        constraint += "1 ~x" + _imp->variable_mappings.at(pair{var, val}) + " ";
+    for (auto & [vertices, name] : _imp->variable_mappings)
+        if (auto to = permutation.at(vertices.first); to != vertices.first)
+            witness += "x" + name + " -> x" + _imp->variable_mappings.at(pair{long(to), vertices.second}) + " ";
+    emit_proof_line(_imp->refutation_order->line_for_image(refuted, constraint + ">= 1", witness));
 }
 
 auto Proof::finish_unsat_proof() -> void
@@ -247,6 +313,7 @@ auto Proof::finish_unsat_proof() -> void
     *_imp->proof_stream << "output NONE;\n"
                         << "conclusion UNSAT : -1;\n"
                         << "end pseudo-Boolean proof;\n";
+    _imp->finish_proof();
 }
 
 auto Proof::finish_sat_proof() -> void
@@ -254,6 +321,7 @@ auto Proof::finish_sat_proof() -> void
     *_imp->proof_stream << "output NONE;\n"
                         << "conclusion SAT;\n"
                         << "end pseudo-Boolean proof;\n";
+    _imp->finish_proof();
 }
 
 auto Proof::finish_enumeration_proof(const loooong & number_of_solutions, bool complete) -> void
@@ -268,6 +336,7 @@ auto Proof::finish_enumeration_proof(const loooong & number_of_solutions, bool c
         *_imp->proof_stream << "output NONE;\n"
                             << "conclusion ENUMERATION_COMPLETE " << number_of_solutions << " : -1;\n"
                             << "end pseudo-Boolean proof;\n";
+        _imp->finish_proof();
     }
     else {
         // We stopped early (timeout or solution limit): we have witnessed this
@@ -275,6 +344,7 @@ auto Proof::finish_enumeration_proof(const loooong & number_of_solutions, bool c
         *_imp->proof_stream << "output NONE;\n"
                             << "conclusion ENUMERATION_PARTIAL " << number_of_solutions << ";\n"
                             << "end pseudo-Boolean proof;\n";
+        _imp->finish_proof();
     }
 }
 
@@ -283,6 +353,7 @@ auto Proof::finish_unknown_proof() -> void
     *_imp->proof_stream << "output NONE;\n"
                         << "conclusion NONE;\n"
                         << "end pseudo-Boolean proof;\n";
+    _imp->finish_proof();
 }
 
 auto Proof::finish_optimisation_proof(int size) -> void
@@ -291,6 +362,7 @@ auto Proof::finish_optimisation_proof(int size) -> void
     *_imp->proof_stream << "output NONE;\n"
                         << "conclusion BOUNDS " << size << " " << size << ";\n"
                         << "end pseudo-Boolean proof;\n";
+    _imp->finish_proof();
 }
 
 auto Proof::root_propagation_failed() -> void
@@ -315,6 +387,9 @@ auto Proof::incorrect_guess(const vector<pair<int, int>> & decisions, bool failu
         *_imp->proof_stream << " 1 ~x" << _imp->variable_mappings[pair{var, val}];
     *_imp->proof_stream << " >= 1 ;\n";
     ++_imp->proof_line;
+
+    if (_imp->refutation_order)
+        return;
 
     // this backtrack nogood justifies deleting the blocking constraints (and deeper,
     // now-subsumed, nogoods) below it, so it has to live in the core; it is itself
@@ -416,6 +491,16 @@ auto Proof::post_solution(const vector<pair<NamedVertex, NamedVertex>> & decisio
     for (auto & [var, val] : decisions)
         *_imp->proof_stream << " " << var.second << "=" << val.second;
     *_imp->proof_stream << ";\n";
+
+    if (_imp->refutation_order) {
+        // Only the fact that there is a solution matters, and excluding it needs a preserved
+        // set, which a witness that permutes the variables cannot have. This adds no constraint.
+        *_imp->proof_stream << "sol";
+        for (auto & [var, val] : decisions)
+            *_imp->proof_stream << " x" << _imp->variable_mappings[pair{var.first, val.first}];
+        *_imp->proof_stream << ";\n";
+        return;
+    }
 
     // Emit the solution-excluding (solx) rule at the top proof level. The
     // blocking constraint it introduces must persist for the rest of the proof

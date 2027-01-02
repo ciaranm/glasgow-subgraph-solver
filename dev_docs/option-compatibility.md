@@ -52,7 +52,6 @@ apart matters:
 | `--sample-solutions` with `--decomposition` | Sampling solutions cannot be used with decomposition |
 | `--sample-seed` without `--sample-solutions` | `--sample-seed needs --sample-solutions` |
 | `--pattern-symmetries` when counting | Pattern symmetries cannot yet be used when counting |
-| `--pattern-symmetries` with proof logging | …cannot yet be used with pattern symmetries |
 | `--pattern-symmetries` with `--assume` | …which are not symmetric |
 | `--pattern-symmetries` with less-constraints | …cannot be used with less-constraints |
 | a vertex that does not exist in `--assume`, `--branch-first-on`, `--branch-assigning-first`, or a less-constraint | No vertex named … |

@@ -1,5 +1,10 @@
+#include <algorithm>
 #include <iostream>
+#include <numeric>
 #include <random>
+#include <set>
+#include <utility>
+#include <vector>
 
 #include <cxxopts.hpp>
 
@@ -7,8 +12,13 @@ using std::cerr;
 using std::cout;
 using std::endl;
 using std::exception;
+using std::iota;
 using std::mt19937;
+using std::pair;
+using std::set;
+using std::shuffle;
 using std::uniform_real_distribution;
+using std::vector;
 
 auto main(int argc, char * argv[]) -> int
 {
@@ -21,6 +31,7 @@ auto main(int argc, char * argv[]) -> int
         options.add_options("Graph options") //
             ("seed", "Specify a random seed", cxxopts::value<int>()) //
             ("directed", "Generate a directed graph") //
+            ("symmetric", "Make some random permutation of the vertices an automorphism") //
             ("loops", "Generate loops with this probability", cxxopts::value<double>());
 
         options.add_options() //
@@ -55,6 +66,32 @@ auto main(int argc, char * argv[]) -> int
         mt19937 rand;
         rand.seed(seed);
         uniform_real_distribution<double> dist(0.0, 1.0);
+
+        if (options_vars.count("symmetric")) {
+            // Each pair of vertices is the same as every pair the permutation takes it to, so
+            // decide the whole cycle of pairs together.
+            vector<int> permutation(vertices);
+            iota(permutation.begin(), permutation.end(), 0);
+            shuffle(permutation.begin(), permutation.end(), rand);
+
+            set<pair<int, int>> decided;
+            for (int v = 0; v < vertices; ++v) {
+                cout << "v" << v << "," << endl;
+                for (int w = (directed ? 0 : v); w < vertices; ++w) {
+                    if (decided.contains({v, w}))
+                        continue;
+                    bool add = (v == w ? loops : density) > dist(rand);
+                    for (int a = v, b = w; ! decided.contains({a, b}); a = permutation[a], b = permutation[b]) {
+                        decided.emplace(a, b);
+                        if (! directed)
+                            decided.emplace(b, a);
+                        if (add)
+                            cout << "v" << a << (directed && a != b ? ">" : ",") << "v" << b << endl;
+                    }
+                }
+            }
+            return EXIT_SUCCESS;
+        }
 
         for (int v = 0; v < vertices; ++v) {
             cout << "v" << v << "," << endl;

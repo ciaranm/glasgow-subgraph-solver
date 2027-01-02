@@ -22,9 +22,8 @@ You then check the pair with VeriPB:
 $ veripb NAME.opb NAME.pbp
 ```
 
-For an enumeration or counting run (`--count-solutions`, `--enumerate`, or
-`--print-all-solutions`), the model also declares a `preserved:` set — the assignment
-variables — so the proof's solution count is in terms of the high-level mapping rather
+The model also declares a `preserved:` set — the assignment variables — unless
+`--pattern-symmetries` is used, so the proof's solution count is in terms of the high-level mapping rather
 than any auxiliary encoding variables.
 
 Useful companion flags:
@@ -52,6 +51,18 @@ tagged formula that `count_statement --opb` writes for the statement. See
 `--sample-solutions` changes nothing in a proof, which is still of the whole enumeration or count.
 VeriPB has no conclusion that says how some of the solutions were picked. The solver does check
 each solution in the sample against the graphs, as it does any other.
+
+`--pattern-symmetries` derives its deletions with the dominance rule, which makes its proofs
+different in four ways. See [symmetry-handling.md](symmetry-handling.md#proofs).
+
+- The steps go to `NAME.pbp.steps` first, and `NAME.pbp` is only written at the end, because it
+  begins with an order that depends on everything the search refuted. `RefutationOrder` renumbers
+  the constraints as it copies them. It knows which numbers are constraints in each rule that a
+  decision proof uses, and throws on any other rule, so **a new rule has to be added there**.
+- Nogoods stay out of the core.
+- The model has no `preserved:` set, and a solution is logged by `sol`, not `solx`.
+- So `cake_pb_iso` cannot check them, since its own encoding has a preserved set. `cake_pb` can,
+  given our OPB.
 
 Every label is defined once: `Proof` throws if a model row or proof line reuses one. VeriPB
 itself would let a later line take a label over, silently changing what every later citation

@@ -1,10 +1,9 @@
 # Symmetry handling by refutation order
 
-**Status: partly a plan. Deciding with pattern symmetries is in the solver, behind the hidden
-`--pattern-symmetries` option, without proofs (steps 1 to 3 of the [plan](#plan)). The rest is not
-written, and the effect on real benchmarks has not been measured.** The ideas have been checked on small
-instances by three standalone prototypes (see [Evidence](#evidence)), and nothing has been
-measured inside the solver.
+**Status: partly a plan. Deciding with pattern symmetries is in the solver, with proofs, behind the
+hidden `--pattern-symmetries` option (steps 1 to 4 of the [plan](#plan)). It has been measured on the
+usual benchmarks (see [Measurements](#measurements)). The rest is not written.** The ideas were first
+checked on small instances by three standalone prototypes (see [Evidence](#evidence)).
 
 The aim is symmetry handling that is safe enough to be on by default, and that can be proof
 logged. The rule is: once `p = t` has been refuted at a node, delete its symmetric images from
@@ -216,7 +215,9 @@ VeriPB does not allow it. `load_order` appears to move every derived constraint 
 a definition left derived is checked as if it were there. (A proof of a satisfiable formula that
 tries this is rejected, at the goal for the `d` definition.)
 
-### What has to change in our proofs
+### What had to change in our proofs
+
+All of this is done, in `Proof` and `innards/refutation_order.hh`.
 
 - **Nogoods must not go in the core.** `Proof::incorrect_guess` moves each one there, and
   `Proof::back_up_to_top` copies them there at a restart. Dominance has to re-prove every core
@@ -234,11 +235,18 @@ tries this is rejected, at the goal for the `d` definition.)
     closed under the whole group, and the orbit of one nogood can be as large as the group.
 - **The order is loaded before anything else is derived**, because loading it moves what has been
   derived into the core.
-- **The core must be symmetric.** The OPB model should be, and supplemental graph constraints
-  are derived. Neither has been checked against the real encoding.
-- **Cubes that fail in propagation need their nogood written**, if an image of it is used.
+- **The core must be symmetric.** The OPB model is, for every kind of injectivity, induced or not,
+  directed or not, and with loops. Supplemental graph constraints are derived.
+- **There can be no preserved set.** A witness must not mention preserved variables, and ours were
+  all of the assignment variables. That set is for counting, so it is left out. `solx` needs one, so
+  a solution is logged with `sol`.
+- **Cubes that fail in propagation need their nogood written**, if an image of it is used. It was
+  being written already.
 - **The proof cannot be streamed.** The list goes at the start, and every witness mentions all
-  the later cubes. To begin with, buffer the steps, and write the proof at the end.
+  the later cubes. So the steps are buffered in a file, and the proof is written at the end, with
+  its constraints renumbered to come after the order.
+
+A restart needs nothing special. Its nogoods are derived before what they depend on is wiped.
 
 ### Limits
 
@@ -252,7 +260,8 @@ tries this is rejected, at the goal for the `d` definition.)
   and six holes too.
 - **The permutation.** Each witness also lists every `x` variable it moves: the pattern vertices
   moved, times the size of the target. The checker then looks again at every model constraint
-  that mentions one. This is for each value deleted, and has not been measured on a real model.
+  that mentions one. This is for each value deleted. On real instances it is most of the proof: with
+  a target of 500 vertices or more, each deletion takes tens or hundreds of kilobytes.
 
 Both are accepted for now. If the method turns out to be worth having, the extension below is
 what makes the proofs small.
@@ -352,8 +361,10 @@ Start with deciding, injective, pattern symmetries, sequential.
    made from a random permutation, so that they have it as an automorphism. One test checks that
    skipping never takes more nodes when the heuristics have no memory.
 4. **Proofs.** Buffered, as above, with nogoods kept derived. Large proofs are fine at this
-   stage. Check a dominance step against the real OPB model first. Extend the proof sweep.
-5. **Measuring.** Compare with no symmetry on the usual benchmarks, for time and nodes. Look for
+   stage. Check a dominance step against the real OPB model first. Extend the proof sweep. **Done**.
+   `test-instances/symmetry_proof_sweep.bash` has hand-built instances that cannot be proved without
+   the dominance steps, and random ones.
+5. **Measuring.** **Done without proofs, and partly with** (see [Measurements](#measurements)). Compare with no symmetry on the usual benchmarks, for time and nodes. Look for
    the worst slowdowns, not the average. Check proofs for what is measured, as far as their size
    allows. **This decides whether the rest is worth doing.**
 6. **On by default** for deciding, if 4 and 5 allow it.
@@ -362,14 +373,51 @@ Start with deciding, injective, pattern symmetries, sequential.
 8. **Later**, in no fixed order: counting with pattern symmetries and its proofs, target
    symmetries, both with weights, and images of nogoods at restarts.
 
+## Measurements
+
+**Search**, on the 14,621 standard instances, deciding, with a 1000 s limit and the default options
+(January 2027). Of these, 8,098 have a pattern with a non-trivial automorphism.
+
+| On those 8,098 | Solved | Total time | Runtime, where at least 100 ms | Nodes |
+|---|---|---|---|---|
+| no symmetry | 8,001 | | | |
+| delete, exact | 8,009 (+9, -1) | -7.7% | 0.84 | 0.53 |
+| delete, generators | 8,007 (+7, -1) | -5.7% | 0.87 | 0.60 |
+| skip, exact | 8,007 (+7, -1) | -5.0% | 0.96 | 0.86 |
+| skip, generators | 8,003 (+3, -1) | -2.7% | 0.98 | 0.89 |
+
+The gain is in refuting: 0.75 on unsatisfiable instances, and 1.04 on satisfiable ones. The worst
+slowdowns are all satisfiable, and with other heuristic seeds are no worse than without symmetry.
+On the other 6,523 instances, the search is the same, and looking for automorphisms takes 0.24 ms at
+the median and 23 ms at most.
+
+**Proofs**, on about 41,500 random proofs that excluded an image, over every kind of injectivity,
+induced, directed, loops, filters, restarts and staging: all were verified but one, which is an induced
+refutation of equal size on directed graphs, and fails without symmetries too (see
+[proof-logging.md](proof-logging.md)). Of 2,068 dominance steps that `rup` could not replace, all were
+rejected with the identity as the witness. On one proof, `cake_pb` agreed with VeriPB about the
+identity for each of its 226 steps.
+
+Making the orbits ignore all but the first decision, which is unsound, left every hand-built answer
+right, but 27 of the 720 proofs in the sweep were rejected.
+
+Whether a proof is larger or smaller with symmetry depends on how much of the search goes away. For
+disjoint edges, one more than fit:
+
+| Edges | Nodes, without and with | Proof | Checking |
+|---|---|---|---|
+| 4 | 918, 12 | 620 KB, 318 KB | 0.07 s, 0.05 s |
+| 5 | 14,827, 40 | 12 MB, 2.1 MB | 1.3 s, 0.3 s |
+| 6 | 363,492, 37 | 341 MB, 6.2 MB | 45 s, 0.8 s |
+
+On benchmark instances they are usually several times larger, and beyond a few thousand search nodes
+are not practical.
+
 ## Open questions
 
-- Is deleting or skipping better, with dom/wdeg and value saving?
 - Which images of nogoods are worth posting at a restart? There can be very many.
 - How can counts be certified? Perhaps as in [Counting proofs](#counting-proofs).
 - Do the weights give exact counts without injectivity?
-- Is the exact stabiliser worth its cost when deciding, over the generators that fix the
-  decided vertices?
 - How much of this is new? Compare carefully with SBDS (Backofen and Will; Gent and Smith),
   GE-trees (Roney-Dougal et al.), and Puget's work on all-different problems and on dynamic lex
   constraints. The pruning is SBDS. What may be new is how little it needs here, the weights,

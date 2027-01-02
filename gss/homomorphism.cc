@@ -1002,8 +1002,6 @@ auto gss::solve_homomorphism_problem(
     if (PatternSymmetries::Ignore != params.pattern_symmetries) {
         if (params.count_solutions)
             throw UnsupportedConfiguration{"Pattern symmetries cannot yet be used when counting"};
-        if (params.proof_options)
-            throw UnsupportedConfiguration{"Proof logging cannot yet be used with pattern symmetries"};
         if (! params.assumptions.empty())
             throw UnsupportedConfiguration{"Pattern symmetries cannot be used with assumptions, which are not symmetric"};
         if (! params.pattern_less_constraints.empty() || ! params.target_occur_less_constraints.empty())

@@ -33,6 +33,7 @@ add_library(glasgow_subgraphs
         innards/homomorphism_traits.cc
         innards/permutation_group.cc
         innards/proof.cc
+        innards/refutation_order.cc
         innards/sampling.cc
         innards/supplemental_graphs.cc
         innards/svo_bitset.cc
@@ -85,6 +86,10 @@ add_test(NAME svo_bitset_test COMMAND $<TARGET_FILE:svo_bitset_test>)
 add_executable(automorphisms_test innards/automorphisms_test.cc)
 target_link_libraries(automorphisms_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
 add_test(NAME automorphisms_test COMMAND $<TARGET_FILE:automorphisms_test>)
+
+add_executable(refutation_order_test innards/refutation_order_test.cc)
+target_link_libraries(refutation_order_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)
+add_test(NAME refutation_order_test COMMAND $<TARGET_FILE:refutation_order_test>)
 
 add_executable(json_graph_test formats/json_graph_test.cc)
 target_link_libraries(json_graph_test PRIVATE glasgow_subgraphs Catch2::Catch2WithMain)

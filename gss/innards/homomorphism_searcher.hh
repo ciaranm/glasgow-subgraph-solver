@@ -108,6 +108,11 @@ namespace gss::innards
         // The orbit of a vertex about to be branched on again, given the decisions so far.
         auto pattern_orbit(const HomomorphismAssignments & assignments, unsigned branch_v) -> std::shared_ptr<const StabiliserOrbits::Orbit>;
 
+        // Derive that nothing else in that orbit, as just found, takes this value, once the
+        // branching vertex taking it has been refuted.
+        auto prove_symmetries_of_refuted(const HomomorphismAssignments & assignments, const Domains & domains,
+            unsigned branch_v, unsigned value) -> void;
+
         auto bump_pair_weight(unsigned v, unsigned w) -> void;
         auto bump_vertex_weight(unsigned v) -> void;
         auto note_adjacency_failure(unsigned assigned, unsigned wiped) -> void;

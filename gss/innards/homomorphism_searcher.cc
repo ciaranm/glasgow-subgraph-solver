@@ -428,6 +428,29 @@ auto HomomorphismSearcher::pattern_orbit(const HomomorphismAssignments & assignm
     return result;
 }
 
+auto HomomorphismSearcher::prove_symmetries_of_refuted(const HomomorphismAssignments & assignments, const Domains & domains,
+    unsigned branch_v, unsigned value) -> void
+{
+    // Only where the value is still possible: otherwise, unit propagation already knows.
+    vector<bool> possible(model.pattern_size, false);
+    for (auto & d : domains)
+        if (! d.fixed && d.values.test(value) && (_skips.empty() || 0 == _skips[d.v * model.target_size + value]))
+            possible[d.v] = true;
+
+    auto decisions = assignments_as_proof_decisions(assignments);
+    decisions.emplace_back(int(branch_v), int(value));
+    optional<int> refuted;
+    for (auto & [image, permutation] : _pattern_orbits->orbit_with_representatives(_decided, branch_v)) {
+        if (! possible[image] && ! assignments.contains({image, value}))
+            continue;
+        if (! refuted)
+            refuted = proof->refuted(decisions);
+        auto image_decisions = decisions;
+        image_decisions.back().first = int(image);
+        proof->exclude_image(*refuted, image_decisions, permutation);
+    }
+}
+
 auto HomomorphismSearcher::bump_pair_weight(unsigned v, unsigned w) -> void
 {
     auto bump = [&](unsigned a, unsigned b) {
@@ -887,6 +910,8 @@ auto HomomorphismSearcher::restarting_search(
     // with only this node's assignments made. Returns false if that refutes the whole node.
     auto use_symmetries_of_refuted = [&](int value) -> bool {
         auto orbit = pattern_orbit(assignments, branch_domain->v);
+        if (proof && ! orbit->empty())
+            prove_symmetries_of_refuted(assignments, *current_domains, branch_domain->v, unsigned(value));
         if (PatternSymmetries::Skip == params.pattern_symmetries) {
             for (auto image : *orbit) {
                 auto i = image * model.target_size + unsigned(value);
