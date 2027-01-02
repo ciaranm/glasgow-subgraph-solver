@@ -32,7 +32,7 @@ namespace gss::innards
     // and supports_clique_size_constraints_on_supplementals() in homomorphism_traits.hh, which
     // decide the second part and which check_clique_compatibility() below consults too.
     auto init_clique_size_data(CliqueSizeData & data, const HomomorphismParams & params,
-        bool has_loops, unsigned max_graphs, unsigned pattern_size, unsigned target_size) -> void;
+        bool has_loops, bool directed, unsigned max_graphs, unsigned pattern_size, unsigned target_size) -> void;
 
     // Is mapping pattern vertex p to target vertex t permitted by the clique-size bound?
     // Lazily computes the clique sizes it needs; on a violation it emits the no-clique

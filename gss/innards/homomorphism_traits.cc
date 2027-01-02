@@ -100,14 +100,14 @@ auto gss::innards::supports_clique_size_constraints(const HomomorphismParams & p
     return params.clique_size_constraints && (params.injectivity == Injectivity::Injective || ! has_loops);
 }
 
-auto gss::innards::supports_clique_size_constraints_on_supplementals(const HomomorphismParams & params, bool has_loops) -> bool
+auto gss::innards::supports_clique_size_constraints_on_supplementals(const HomomorphismParams & params, bool has_loops, bool directed) -> bool
 {
     // Locally injective plus loops has already disabled every supplemental graph
     // (loop_breaks_filtering), so the has_loops case here is carried entirely by the
     // predicate above.
     return supports_clique_size_constraints(params, has_loops) &&
         params.clique_size_constraints_on_supplementals &&
-        params.injectivity != Injectivity::NonInjective;
+        (params.injectivity == Injectivity::Injective || (params.injectivity == Injectivity::LocallyInjective && ! directed));
 }
 
 auto gss::innards::can_use_clique(const HomomorphismParams & params, bool target_has_loops) -> bool

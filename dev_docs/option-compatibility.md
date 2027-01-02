@@ -69,7 +69,7 @@ place to look. `has_loops` means *either* graph has a self-loop.
 | degree and NDS *exactly* | induced, equal sizes, fully injective | a bijection is forced only then; proved by running the degree and NDS arguments on the inverse mapping (#122) |
 | whole-instance degree sequence | fully injective | |
 | clique-size constraints (`--cliques`) | fully injective, **or** no loops | #91 |
-| …on supplementals | as above, and not non-injective | #91 |
+| …on supplementals | fully injective, **or** locally injective with no loops and neither graph directed | #91 |
 | clique detection (`--clique-detection`) | not counting, no assumptions, and fully injective **or** a loopless target | #94 |
 | dropping useless supplemental graphs | not degree and NDS *exactly*, and not clique-size constraints on supplementals | with exact degrees, a dominated graph can still remove a value; the clique searches are bounded |
 | nogood recording | `--staged`, or the restart schedule might restart; and not `--split-components` | nothing consults a nogood without a restart; splitting is proved and cached without them (split-counting.md, Staging) |
@@ -84,7 +84,9 @@ adding a loop to a test instance is worth doing (`test-instances/small` and `lar
 The supplemental graphs need a *different* premise, and `--cliques-on-supplementals` needs
 both. Adjacency in the distance-2 graph means "within distance two", and two such vertices may
 share an image in a perfectly loopless target — `build_exact_path_graphs` sets that graph's
-diagonal precisely so that propagation allows it.
+diagonal precisely so that propagation allows it. Undirected, two such vertices have a common
+neighbour, so local injectivity forces them apart. Directed, they are only the two ends of a walk, and
+it does not.
 
 Once the supplemental graphs are built, any that can remove nothing the others would not is
 dropped: its pattern side is emptied, so it gives no adjacency constraint, no degree or NDS
