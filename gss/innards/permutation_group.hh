@@ -22,8 +22,9 @@ namespace gss::innards
      * permutation that comes out is a product of generators and their inverses, and one that
      * comes from a stabiliser does fix what it should. That is enough when deciding, where
      * missing some symmetries is harmless, but not when counting: see
-     * dev_docs/symmetry-handling.md. The randomness is seeded, so the same generators always
-     * give the same structure.
+     * dev_docs/symmetry-handling.md. For that, call complete(), after which this and every
+     * stabiliser that comes from it is certain to be everything. The randomness is seeded, so the
+     * same generators always give the same structure.
      */
     class PermutationGroup
     {
@@ -48,6 +49,7 @@ namespace gss::innards
         unsigned _degree;
         std::vector<Generator> _generators;
         std::vector<Level> _levels;
+        bool _known_complete = false;
 
         explicit PermutationGroup(unsigned degree);
 
@@ -64,7 +66,14 @@ namespace gss::innards
         auto from_level(std::size_t level) const -> PermutationGroup;
 
     public:
-        PermutationGroup(unsigned degree, const std::vector<Permutation> & generators);
+        /// Stop adding random elements once this many in a row were there already. If that is not
+        /// everything, it is at most half of the group, so for elements chosen uniformly this is
+        /// wrong with probability at most one in 2^this.
+        PermutationGroup(unsigned degree, const std::vector<Permutation> & generators, unsigned random_elements_to_be_convinced = 40);
+
+        /// Check that nothing is missing, without relying on anything random, and add whatever is.
+        /// This can take much longer than making the structure did.
+        auto complete() -> void;
 
         /// How many points do we act on?
         auto degree() const -> unsigned;

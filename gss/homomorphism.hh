@@ -172,8 +172,9 @@ namespace gss
         /// conditional on them too.
         std::vector<std::pair<std::string, std::string>> assumptions;
 
-        /// Experimental: when deciding, use the pattern's automorphisms. Not with counting,
-        /// assumptions or less-constraints.
+        /// Experimental: use the pattern's automorphisms. Not with assumptions or less-constraints.
+        /// When counting, this has to be Delete, and only for a plain sequential search, without
+        /// proof logging.
         Symmetries pattern_symmetries = Symmetries::Ignore;
 
         /// With pattern_symmetries, use all the automorphisms that fix the decided vertices.

@@ -407,10 +407,12 @@ HomomorphismSearcher::HomomorphismSearcher(const HomomorphismModel & m, const Ho
     _branch_first_ranks = make_ranks(model.branch_first_on, model.pattern_size);
     _assign_first_ranks = make_ranks(model.branch_assigning_first, model.target_size);
 
-    auto make_orbits = [](unsigned size, const vector<Permutation> & automorphisms, bool exact) -> std::unique_ptr<StabiliserOrbits> {
+    auto make_orbits = [&](unsigned size, const vector<Permutation> & automorphisms, bool exact) -> std::unique_ptr<StabiliserOrbits> {
         if (automorphisms.empty())
             return nullptr;
-        return std::make_unique<StabiliserOrbits>(size, automorphisms, exact ? Stabilisers::Exact : Stabilisers::FixingGenerators);
+        return std::make_unique<StabiliserOrbits>(size, automorphisms,
+            ! exact ? Stabilisers::FixingGenerators : params.count_solutions ? Stabilisers::CertainlyExact
+                                                                             : Stabilisers::Exact);
     };
     _pattern_orbits = make_orbits(model.pattern_size, model.pattern_automorphisms, params.exact_pattern_stabilisers);
     _target_orbits = make_orbits(model.target_size, model.target_automorphisms, params.exact_target_stabilisers);
@@ -435,6 +437,47 @@ auto HomomorphismSearcher::images_of_refuted(const HomomorphismAssignments & ass
         _target_orbits ? _target_orbits->orbit(_decided_values, value) : nothing};
     _symmetry_orbits_time += std::chrono::steady_clock::now() - start;
     return result;
+}
+
+auto HomomorphismSearcher::count_symmetric_solutions(const HomomorphismAssignments & assignments, loooong & solution_count) -> void
+{
+    static const loooong one{1};
+    auto & size = _orbit_size_products.empty() ? one : _orbit_size_products.back();
+
+    loooong divisor{1};
+    for (auto & d : _shared_decisions) {
+        unsigned long shared = 0;
+        for (auto v : d.vertices)
+            if (auto t = assignments.value_of(v); t && d.values.test(*t))
+                ++shared;
+        if (1 != shared)
+            divisor *= loooong{shared};
+    }
+
+    ++_symmetric_solutions_found;
+    if (divisor == one)
+        solution_count += size;
+    else {
+        ++_symmetric_solutions_divided;
+        _counts_by_divisor[divisor] += size;
+    }
+}
+
+auto HomomorphismSearcher::finish_counting_symmetric_solutions(loooong & solution_count, bool complete) -> void
+{
+    if (_counts_by_divisor.empty())
+        return;
+
+    loooong divisor{1}, total{0};
+    for (auto & [d, _] : _counts_by_divisor)
+        divisor *= d / gcd(divisor, d);
+    for (auto & [d, count] : _counts_by_divisor)
+        total.add_product(count, divisor / d);
+    auto whole = total / divisor;
+    if (complete && whole * divisor != total)
+        throw std::logic_error{"counting with symmetries did not give a whole number"};
+    solution_count += whole;
+    _counts_by_divisor.clear();
 }
 
 auto HomomorphismSearcher::prove_images_of_refuted(const HomomorphismAssignments & assignments, const Domains & domains,
@@ -748,6 +791,10 @@ auto HomomorphismSearcher::add_extra_stats(std::list<std::string> & stats) const
         else {
             stats.push_back("symmetry_deletions = " + to_string(_symmetry_deletions));
             stats.push_back("symmetry_wipeouts = " + to_string(_symmetry_wipeouts));
+            if (params.count_solutions) {
+                stats.push_back("symmetry_solutions_found = " + to_string(_symmetric_solutions_found));
+                stats.push_back("symmetry_solutions_divided = " + to_string(_symmetric_solutions_divided));
+            }
         }
     }
     if (params.split_components) {
@@ -835,7 +882,10 @@ auto HomomorphismSearcher::restarting_search(
         if (params.count_solutions) {
             // we could be finding duplicate solutions, in threaded search
             if (_duplicate_solution_filterer(assignments)) {
-                ++solution_count;
+                if (_pattern_orbits || _target_orbits)
+                    count_symmetric_solutions(assignments, solution_count);
+                else
+                    ++solution_count;
                 if (params.enumerate_callback) {
                     VertexToVertexMapping mapping;
                     expand_to_full_result(assignments, mapping);
@@ -939,10 +989,15 @@ auto HomomorphismSearcher::restarting_search(
 
     // Once the branching vertex taking this value has been refuted, so have its images: every
     // vertex in the vertex's orbit taking every value in the value's orbit, under the automorphisms
-    // that fix what has been decided. Call this with only this node's assignments made. Returns
-    // false if that refutes the whole node.
+    // that fix what has been decided. When counting, they have been finished with instead: their
+    // solutions are counted by the ones that were found. Call this with only this node's assignments
+    // made. Returns false if that leaves nothing in the whole node.
+    const bool using_symmetries = _pattern_orbits || _target_orbits;
+    SymmetricImages images;
     auto use_symmetries_of_refuted = [&](int value) -> bool {
-        auto images = images_of_refuted(assignments, branch_domain->v, unsigned(value));
+        // when counting, we had to know before searching
+        if (! params.count_solutions)
+            images = images_of_refuted(assignments, branch_domain->v, unsigned(value));
         if (images.vertices->empty() && images.values->empty())
             return true;
         if (proof)
@@ -1039,6 +1094,39 @@ auto HomomorphismSearcher::restarting_search(
             }
         }
 
+        // Each solution below here counts for its images too, until we are finished with this value.
+        struct ForgetOnExit
+        {
+            vector<loooong> & products;
+            vector<SharedDecision> & shared;
+            std::size_t products_size = products.size(), shared_size = shared.size();
+            ~ForgetOnExit()
+            {
+                products.resize(products_size);
+                shared.resize(shared_size);
+            }
+        } forget_on_exit{_orbit_size_products, _shared_decisions};
+        if (using_symmetries && params.count_solutions) {
+            images = images_of_refuted(assignments, branch_domain->v, unsigned(*f_v));
+            if (! images.vertices->empty() || ! images.values->empty()) {
+                loooong size{static_cast<unsigned long>(images.vertices->size() + 1)};
+                size *= loooong{static_cast<unsigned long>(images.values->size() + 1)};
+                if (! _orbit_size_products.empty())
+                    size *= _orbit_size_products.back();
+                _orbit_size_products.push_back(std::move(size));
+
+                // can more than one of the vertices take one of the values?
+                if (! images.vertices->empty() && (! images.values->empty() || Injectivity::Injective != params.injectivity)) {
+                    SharedDecision shared{*images.vertices, SVOBitset{model.target_size, 0}};
+                    shared.vertices.push_back(branch_domain->v);
+                    shared.values.set(*f_v);
+                    for (auto t : *images.values)
+                        shared.values.set(t);
+                    _shared_decisions.push_back(std::move(shared));
+                }
+            }
+        }
+
         // modified in-place by appending, we can restore by shrinking
         auto assignments_size = assignments.size();
 
@@ -1060,7 +1148,7 @@ auto HomomorphismSearcher::restarting_search(
             assignments.undo_to(assignments_size);
             actually_hit_a_failure = true;
 
-            if ((_pattern_orbits || _target_orbits) && f_v + 1 != f_end && ! use_symmetries_of_refuted(*f_v))
+            if (using_symmetries && f_v + 1 != f_end && ! use_symmetries_of_refuted(*f_v))
                 break;
             continue;
         }
@@ -1134,9 +1222,8 @@ auto HomomorphismSearcher::restarting_search(
             break;
         }
 
-        // Only now is the whole branch known to be refuted: this is not when counting, so there
-        // was no solution.
-        if ((_pattern_orbits || _target_orbits) && f_v + 1 != f_end && ! use_symmetries_of_refuted(*f_v))
+        // Only now is the whole branch known to be refuted, or if we are counting, counted.
+        if (using_symmetries && f_v + 1 != f_end && ! use_symmetries_of_refuted(*f_v))
             break;
 
         ++discrepancy_count;

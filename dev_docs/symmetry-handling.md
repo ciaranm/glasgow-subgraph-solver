@@ -4,7 +4,8 @@
 solver, with proofs, behind the hidden `--pattern-symmetries` and `--target-symmetries` options (steps
 1 to 4 of the [plan](#plan), and target symmetries from step 8). Pattern symmetries have been measured
 on the usual benchmarks, and target symmetries only on a small sample (see
-[Measurements](#measurements)). Counting is not written.** The ideas were first
+[Measurements](#measurements)). Counting with them is too, by [weights](#counting-by-weights), but only
+by plain enumeration, and without proofs.** The ideas were first
 checked on small instances by three standalone prototypes (see [Evidence](#evidence)).
 
 The aim is symmetry handling that is safe enough to be on by default, and that can be proof
@@ -110,8 +111,7 @@ So this is the same pruning as full SBDS, but only needs the orbit of one vertex
 pointwise stabiliser. The number of solutions is `|G|` times the number found.
 
 Without injectivity the deletions are still sound, but the completeness argument fails. The
-weights below may be the answer: their derivation does not use injectivity. That has not been
-tested.
+weights below are the answer: their derivation does not use injectivity.
 
 #### A smaller group
 
@@ -135,6 +135,8 @@ group.
 For deciding, none of this matters. Any set of genuine automorphisms that fix the decided
 vertices gives valid deletions.
 
+#### Counting by weights
+
 With both kinds of symmetry, duplicates can survive: a pattern symmetry and a target symmetry
 can each move a decision, and cancel out. Exact counts are still possible. Give each solution
 found a weight, the product over its decisions of
@@ -144,8 +146,26 @@ found a weight, the product over its decisions of
 ```
 
 with `p`, `t`, `H` and `L` as they were when that decision was made. The weights sum to the
-number of solutions. At each node, this is double counting the pairs `(q, u)` of a solution
-that lie in the two orbits. With only pattern symmetries the product is `|G|`, and with only
+number of solutions, for any kind of injectivity, induced or not.
+
+The argument is for one node. Let `S` be the solutions that agree with `A` and that no deletion at a
+node above removed. `S` is closed under `H` and `L`: what was deleted above was all of one orbit from all
+of another, under groups that contain these. Let `O` be the orbit of `p`, and `T1, T2, …` the orbits of
+the values, in the order the node finishes with them. Put each `f` in `S` in the class of the first `Ti`
+that `f` sends any of `O` to. The solutions found below `p = t`, for `t` in `Ti`, are those of class `i`
+with `f(p) = t`. Now count the triples `(f, q, u)` with `f` in class `i`, `q` in `O`, `u` in `Ti` and
+`f(q) = u`, giving each the weight one over the number of triples that `f` is in. The total is the size of
+the class. The two groups take any `(q, u)` to any other, and keep the class and the weights, so each of
+the `|O| × |Ti|` pairs has the same share, and the one that the search looks at is `(p, t)`. The divisor
+of `f` is also the same for its images under the smaller groups below this node, so this can be repeated
+there, and the weights multiply.
+
+It needs the groups below a node to be subgroups of the ones at it, which is why `Stabilisers::Exact` is
+not used when counting. Its groups are built at random, and kept by what is fixed and not by how the
+search got there, so if one was incomplete, they might not nest. `CertainlyExact` completes the group
+first, by checking every Schreier generator. The generators that fix what is decided always nest.
+
+With only pattern symmetries the product is `|G|`, and with only
 target symmetries it is the product of the orbit sizes. Weights need not be integers, so they
 must be added exactly.
 
@@ -153,10 +173,17 @@ There is no shorter way to say how many solutions the deletions removed. The two
 do not act freely, so classes differ in size, and the rule leaves duplicates as well. This only
 matters for counting: when deciding, nothing is removed, because every deletion is implied.
 
-The weights have costs. Every solution has to be reached one at a time, which rules out the last
-vertex and splitting, and a fraction cannot go in a
-[counting statement](counting-statements.md). So **count with one kind of symmetry at first**,
-the pattern's, where the weight is the same for every solution.
+**This is how the solver counts.** The sizes are multiplied on the way down, and the divisor is worked
+out for each solution found, if it could be anything but one. Counts are added up for each divisor, and
+only put together at the end. If a search that was complete then gives a total that is not whole,
+something is wrong, and the solver throws.
+
+The weights have costs. When there are divisors, every solution has to be reached one at a time, which
+rules out the last vertex and splitting, and a fraction cannot go in a
+[counting statement](counting-statements.md). With one kind of symmetry, and injectivity if it is the
+pattern's, there are none, so that is where to start with splitting and with proofs.
+
+Skipping cannot be used. Propagation can still reach what is only skipped, and it would be counted.
 
 ### Never worse
 
@@ -329,7 +356,7 @@ each permutation used. It is harmless for counting as well, as long as the multi
 group that was used (see [A smaller group](#a-smaller-group)). What counting cannot have is a
 Schreier structure that is incomplete for its own generators, which gives orbits that are too
 small, or stabilisers that do not nest. How dejavu's structure behaves there has not been checked.
-So for counting, compute the stabilisers from the checked generators deterministically.
+So for counting, the structure is completed deterministically.
 
 A randomised group also makes the search tree differ between runs, unless it can be seeded.
 
@@ -341,12 +368,14 @@ To be moved into [option-compatibility.md](option-compatibility.md) as each is i
 |---|---|
 | less-than and occurs-less constraints | Refuse. They are not implied. |
 | `--assume` | Not symmetric. Use only automorphisms that preserve the assumptions, or refuse at first. |
-| non-injective, locally injective | Sound for deciding. Refuse for counting, unless the weights turn out to cover it. |
+| non-injective, locally injective | Fine, for deciding and for counting. |
 | induced, directed, labelled | Fine if the group is right. Labels and proofs are refused together already. |
 | restarts, staging, when deciding | Fine. Images of nogoods are optional extra pruning. |
-| restarts, when counting | A class can be counted twice, unless every image of each nogood is posted. Refuse at first. |
+| restarts and staging, when counting | A class can be counted twice, unless every image of each nogood is posted. Refused. |
 | threads, when deciding | Should be fine, as shared nogoods are implied. Each thread needs its own group state. |
-| `--split-components`, `--print-all-solutions`, sampling | Refuse. These need every solution. |
+| `--split-components` | Refused for now. |
+| `--print-all-solutions`, `--solution-limit`, sampling | Refused. These need every solution. |
+| threads, when counting | Refused. |
 
 ## Plan
 
@@ -357,8 +386,8 @@ Start with deciding, injective, pattern symmetries, sequential.
    loops and directed edges. **Done**, in `innards/automorphisms.hh` and
    `innards/permutation_group.hh`. It has both the exact stabiliser and the one from the
    generators that fix every decided vertex. Only generators are taken from dejavu. The
-   Schreier structure is our own, seeded, and built from random elements, so it is not yet the
-   deterministic one that counting needs.
+   Schreier structure is our own, seeded, and built from random elements, and then completed
+   deterministically when counting.
 2. **Search.** Apply the rule in `HomomorphismSearcher::restarting_search`, after a value is
    refuted, both by propagation and by search. Domains are `const` there, and values are
    collected before the loop, so deletions need a local copy. Target symmetries also delete from the
@@ -380,8 +409,8 @@ Start with deciding, injective, pattern symmetries, sequential.
 6. **On by default** for deciding, if 4 and 5 allow it.
 7. **Then**, if it is worth it, the VeriPB extension, so that proofs are small and can be
    streamed.
-8. **Later**, in no fixed order: counting with pattern symmetries and its proofs, target
-   symmetries, both with weights, and images of nogoods at restarts. **Target symmetries, and both
+8. **Later**, in no fixed order: counting and its proofs, target symmetries, and images of nogoods
+   at restarts. **Counting is done** for plain enumeration, without proofs. **Target symmetries, and both
    together, are done for deciding**, as `--target-symmetries` and `--target-stabilisers`. If both are
    used, they have to either both delete or both skip.
 
@@ -419,6 +448,24 @@ much of that is from a few targets. Elsewhere, looking for the target's automorp
 it saves: it takes 5 ms at the median and 0.7 s at most, on instances that are often solved in less. For
 exact stabilisers, one instance was still running after 60 s, which is the group being built.
 
+**Counting** has been compared with every other count known for the 1,802 benchmark instances known to
+have solutions, from this solver with and without splitting, and nine others, with a 10 s limit. Of the
+1,489 that finished in some way, 1,487 had been counted by one of the others. All 5,582 counts that
+finished were right: with pattern symmetries, target symmetries, both, and both with the other kinds of
+stabilisers.
+
+| Finished in 10 s | |
+|---|---|
+| plain enumeration | 1,223 |
+| with target symmetries | 1,287 |
+| with pattern symmetries | 1,438 |
+| with both | 1,489 |
+| splitting, without symmetries | 1,430 |
+
+With both, there are 0.055 times the nodes where plain enumeration finishes too, and nothing it finishes
+is lost. Plain enumeration did not finish 105 of the 1,489 in 1000 s either. Small random instances of every
+kind are compared with brute force in `random_homomorphism_test.cc`.
+
 **Proofs**, on about 41,500 random proofs that excluded an image, over every kind of injectivity,
 induced, directed, loops, filters, restarts and staging: all were verified but one, which is an induced
 refutation of equal size on directed graphs, and fails without symmetries too (see
@@ -452,7 +499,6 @@ are not practical.
 
 - Which images of nogoods are worth posting at a restart? There can be very many.
 - How can counts be certified? Perhaps as in [Counting proofs](#counting-proofs).
-- Do the weights give exact counts without injectivity?
 - How much of this is new? Compare carefully with SBDS (Backofen and Will; Gent and Smith),
   GE-trees (Roney-Dougal et al.), and Puget's work on all-different problems and on dynamic lex
   constraints. The pruning is SBDS. What may be new is how little it needs here, the weights,

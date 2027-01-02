@@ -223,6 +223,71 @@ TEST_CASE("automorphisms of larger graphs with known groups")
     }
 }
 
+TEST_CASE("completing a group, against brute force and known orders")
+{
+    // With no random elements, all that is there to begin with is what the generators gave.
+    mt19937 rand;
+    unsigned was_incomplete = 0;
+    for (unsigned round = 0; round < 400; ++round) {
+        auto degree = uniform_int_distribution(1u, 7u)(rand);
+        vector<Permutation> generators;
+        for (auto n = uniform_int_distribution(1, 3)(rand); n > 0; --n) {
+            Permutation p(degree);
+            std::iota(p.begin(), p.end(), 0u);
+            // move only some of the points, or this is nearly always everything
+            auto moved = uniform_int_distribution(1u, degree)(rand);
+            std::shuffle(p.begin() + uniform_int_distribution(0u, degree - moved)(rand), p.end(), rand);
+            generators.push_back(p);
+        }
+
+        Permutation identity(degree);
+        std::iota(identity.begin(), identity.end(), 0u);
+        set<Permutation> elements{identity};
+        vector<Permutation> todo{identity};
+        while (! todo.empty()) {
+            auto e = todo.back();
+            todo.pop_back();
+            for (auto & g : generators) {
+                auto next = e;
+                for (auto & i : next)
+                    i = g[i];
+                if (elements.insert(next).second)
+                    todo.push_back(next);
+            }
+        }
+
+        PermutationGroup group{degree, generators, 0};
+        was_incomplete += group.order() != loooong{static_cast<unsigned long>(elements.size())};
+        group.complete();
+        REQUIRE(group.order() == loooong{static_cast<unsigned long>(elements.size())});
+
+        vector<unsigned> fixed;
+        for (unsigned i = 0; i < 3; ++i) {
+            fixed.push_back(uniform_int_distribution(0u, degree - 1)(rand));
+            group = group.stabiliser(fixed.back());
+            auto expected = std::count_if(elements.begin(), elements.end(), [&](const Permutation & e) {
+                return std::all_of(fixed.begin(), fixed.end(), [&](unsigned f) { return e[f] == f; });
+            });
+            REQUIRE(group.order() == loooong{static_cast<unsigned long>(expected)});
+        }
+    }
+    CHECK(was_incomplete > 50);
+
+    // All of the permutations of 30 points, from a transposition and a rotation.
+    const unsigned size = 30;
+    Permutation swap(size), rotate(size);
+    std::iota(swap.begin(), swap.end(), 0u);
+    std::swap(swap[0], swap[1]);
+    for (unsigned i = 0; i < size; ++i)
+        rotate[i] = (i + 1) % size;
+    PermutationGroup group{size, {swap, rotate}, 0};
+    group.complete();
+    loooong factorial{1};
+    for (unsigned i = 2; i <= size; ++i)
+        factorial *= loooong{static_cast<unsigned long>(i)};
+    CHECK(group.order() == factorial);
+}
+
 TEST_CASE("what is not an automorphism")
 {
     InputGraph path{3, false, false};

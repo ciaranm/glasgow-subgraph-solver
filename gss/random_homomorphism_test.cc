@@ -1271,6 +1271,126 @@ TEST_CASE("random instances: symmetries on larger instances, and skipping is nev
     CHECK(nodes_deleting < nodes_without);
 }
 
+namespace
+{
+    // Counting needs a single search, and only deletes.
+    auto count_with_symmetries(const InputGraph & pattern, const InputGraph & target, HomomorphismParams & params,
+        const SymmetryOptions & symmetry) -> HomomorphismResult
+    {
+        use_symmetries(params, symmetry);
+        params.count_solutions = true;
+        params.staged = false;
+        params.restarts_schedule = make_unique<NoRestartsSchedule>();
+        return solve_homomorphism_problem(pattern, target, params);
+    }
+}
+
+// Each solution found counts for its images, which when two vertices can take values in the same
+// orbit, is not by a whole number for each.
+TEST_CASE("random instances: counting with symmetries matches the brute-force oracle")
+{
+    mt19937 rng{0x5eed};
+    // by injectivity, and then whose symmetries
+    unsigned long long fewer_found[3][3] = {}, divided[3][3] = {};
+
+    for (auto & family : all_families()) {
+        for (int iter = 0; iter < 50; ++iter) {
+            int np = 2 + int(rng() % 3); // 2..4
+            int nt = 2 + int(rng() % 5); // 2..6
+            if (4 == np && 6 == nt)
+                nt = 5;
+            auto pattern = random_symmetric_graph(random_permutation(np, rng), (rng() % 100) / 100.0, 0.3, family, rng);
+            auto target = random_symmetric_graph(random_permutation(nt, rng), (rng() % 100) / 100.0, 0.5, family, rng);
+
+            for (auto injectivity : {Injectivity::Injective, Injectivity::LocallyInjective, Injectivity::NonInjective}) {
+                for (bool induced : {false, true}) {
+                    auto expected = brute_force_solutions(pattern, target, injectivity == Injectivity::Injective,
+                        injectivity == Injectivity::LocallyInjective, induced);
+
+                    for (auto & symmetry : all_symmetry_options) {
+                        if (Symmetries::Delete != symmetry.how)
+                            continue;
+                        for (int search = 0; search < 4; ++search) {
+                            auto params = make_params(injectivity, induced);
+                            auto options = randomise_search(params, rng);
+                            params.value_ordering_heuristic = std::array{ValueOrdering::None, ValueOrdering::Degree, ValueOrdering::Biased, ValueOrdering::Random}[rng() % 4];
+                            INFO("family " << family.name() << ", iteration " << iter
+                                           << ", induced=" << induced << ", injectivity=" << int(injectivity)
+                                           << ", symmetries=" << describe(symmetry)
+                                           << ", options:" << options
+                                           << "\n  pattern:" << describe(pattern)
+                                           << "\n  target:" << describe(target));
+                            auto result = count_with_symmetries(pattern, target, params, symmetry);
+                            CHECK(result.complete);
+                            CHECK(result.solution_count == loooong{static_cast<unsigned long>(expected.size())});
+
+                            auto whose = symmetry.of_pattern && symmetry.of_target ? 2 : symmetry.of_target ? 1
+                                                                                                            : 0;
+                            bool has_symmetries = stat(result, "pattern_automorphism_generators") + stat(result, "target_automorphism_generators") > 0;
+                            fewer_found[int(injectivity)][whose] += has_symmetries && stat(result, "symmetry_solutions_found") < expected.size();
+                            divided[int(injectivity)][whose] += stat(result, "symmetry_solutions_divided") > 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for (auto injectivity : {Injectivity::Injective, Injectivity::LocallyInjective, Injectivity::NonInjective})
+        for (int whose = 0; whose < 3; ++whose) {
+            INFO("injectivity=" << int(injectivity) << ", whose=" << whose);
+            CHECK(fewer_found[int(injectivity)][whose] > 300);
+            // never for the target's alone, nor for the pattern's alone if it is injective
+            if (1 == whose || (0 == whose && Injectivity::Injective == injectivity))
+                CHECK(divided[int(injectivity)][whose] == 0);
+            else
+                CHECK(divided[int(injectivity)][whose] > 100);
+        }
+}
+
+TEST_CASE("random instances: counting with symmetries matches plain counting on larger instances")
+{
+    mt19937 rng{0x5eed};
+    unsigned long long nodes_without = 0, nodes_with = 0, with_solutions = 0;
+
+    for (auto & family : all_families()) {
+        int constrained = int(family.vertex_labels) + int(family.edge_labels) + int(family.directed);
+        for (int iter = 0; iter < 60; ++iter) {
+            auto injectivity = std::array{Injectivity::Injective, Injectivity::Injective, Injectivity::LocallyInjective, Injectivity::NonInjective}[rng() % 4];
+            double pattern_density = (0.4 + (rng() % 40) / 100.0) / (1 + 0.5 * constrained);
+            double target_density = 0.3 + 0.05 * constrained + (rng() % 30) / 100.0;
+            auto pattern = random_symmetric_graph(random_permutation(4 + int(rng() % 3), rng), pattern_density, 0.1, family, rng);
+            auto target = random_symmetric_graph(random_permutation(7 + int(rng() % 3), rng), target_density, 0.4, family, rng);
+            bool induced = rng() % 2;
+            INFO("family " << family.name() << ", iteration " << iter << ", induced=" << induced << ", injectivity=" << int(injectivity)
+                           << "\n  pattern:" << describe(pattern)
+                           << "\n  target:" << describe(target));
+
+            auto plain = make_params(injectivity, induced);
+            plain.count_solutions = true;
+            auto without = solve_homomorphism_problem(pattern, target, plain);
+            with_solutions += without.solution_count != loooong{0};
+            for (auto & symmetry : all_symmetry_options) {
+                if (Symmetries::Delete != symmetry.how)
+                    continue;
+                INFO("symmetries=" << describe(symmetry));
+                auto params = make_params(injectivity, induced);
+                auto with = count_with_symmetries(pattern, target, params, symmetry);
+                CHECK(with.complete);
+                CHECK(with.solution_count == without.solution_count);
+                if (symmetry.exact && symmetry.of_pattern && symmetry.of_target) {
+                    nodes_without += without.nodes;
+                    nodes_with += with.nodes;
+                }
+            }
+        }
+    }
+
+    INFO("nodes: without=" << nodes_without << ", with=" << nodes_with << ", with solutions: " << with_solutions);
+    CHECK(with_solutions > 200);
+    CHECK(nodes_with * 2 < nodes_without);
+}
+
 TEST_CASE("symmetries refuse what they cannot be used with")
 {
     InputGraph pattern{3, false, false}, target{4, false, false};
@@ -1295,7 +1415,26 @@ TEST_CASE("symmetries refuse what they cannot be used with")
 
     auto counting = with_symmetries();
     counting.count_solutions = true;
-    CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, counting), UnsupportedConfiguration);
+    CHECK(solve_homomorphism_problem(pattern, target, counting).solution_count == loooong{2});
+
+    // what counting with symmetries cannot do
+    for (int what = 0; what < 9; ++what) {
+        INFO("what=" << what);
+        auto params = with_symmetries();
+        params.count_solutions = true;
+        switch (what) {
+        case 0: (of_target ? params.target_symmetries : params.pattern_symmetries) = Symmetries::Skip; break;
+        case 1: params.proof_options = ProofOptions{}; break;
+        case 2: params.n_threads = 2; break;
+        case 3: params.staged = true; break;
+        case 4: params.restarts_schedule = make_unique<GeometricRestartsSchedule>(1.0, 1.0); break;
+        case 5: params.split_components = 1000; break;
+        case 6: params.enumerate_callback = [](const VertexToVertexMapping &) { return true; }; break;
+        case 7: params.sample_solutions = 1; break;
+        case 8: params.assumptions.emplace_back("0", "0"); break;
+        }
+        CHECK_THROWS_AS(solve_homomorphism_problem(pattern, target, params), UnsupportedConfiguration);
+    }
 
     auto assuming = with_symmetries();
     assuming.assumptions.emplace_back("0", "0");

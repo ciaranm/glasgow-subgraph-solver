@@ -1,3 +1,4 @@
+#include <array>
 #include <gss/configuration.hh>
 #include <gss/formats/input_graph.hh>
 #include <gss/homomorphism.hh>
@@ -739,28 +740,29 @@ TEST_CASE("option sweep: filtering options do not change the answer")
     }
 }
 
-// Symmetries are for deciding only, and as a column they would make half of the rows
-// unsupported, leaving those rows testing nothing else. So instead, every row that decides is
-// run again with each way of using them. Most of the families have little symmetry, which is
+// When counting, symmetries cannot be used with restarts or staging, so as a column they would
+// make many of the rows unsupported, leaving those rows testing nothing else. So instead, every
+// row is run again with each way of using them that it allows. Most of the families have little symmetry, which is
 // what random_homomorphism_test.cc has families of its own for.
-TEST_CASE("option sweep: symmetries do not change the answer when deciding")
+TEST_CASE("option sweep: symmetries do not change the answer")
 {
     auto families = all_families();
+    unsigned long long counted = 0;
     for (unsigned f = 0; f < families.size(); ++f) {
         mt19937 rng{0xc0ffee + f};
         for (int i = 0; i < 4; ++i) {
             const auto [pattern, target] = families[f].generate(rng, i);
-            map<pair<int, int>, bool> baselines;
+            map<std::array<int, 3>, Answer> baselines;
             for (auto & row : sweep_rows()) {
-                if (1 == row[2])
-                    continue;
-                auto key = pair{row[0], row[1]};
+                auto key = std::array{row[0], row[1], row[2]};
                 if (! baselines.contains(key))
-                    baselines.emplace(key, solve(pattern, target, make_baseline_params(row)).satisfiable);
+                    baselines.emplace(key, solve(pattern, target, make_baseline_params(row)));
 
                 for (auto symmetries : {Symmetries::Delete, Symmetries::Skip})
                     for (auto [of_pattern, of_target, exact] : {tuple{true, false, true}, tuple{false, true, true}, tuple{true, true, false}}) {
                         auto params = make_params(row);
+                        if (params.count_solutions && (Symmetries::Skip == symmetries || params.staged || params.restarts_schedule->might_restart()))
+                            continue;
                         if (of_pattern)
                             params.pattern_symmetries = symmetries;
                         if (of_target)
@@ -772,11 +774,14 @@ TEST_CASE("option sweep: symmetries do not change the answer when deciding")
                                        << "\n  pattern:" << describe(pattern)
                                        << "\n  target: " << describe(target));
                         auto answer = solve(pattern, target, params);
-                        CHECK(answer.satisfiable == baselines.at(key));
+                        CHECK(answer.satisfiable == baselines.at(key).satisfiable);
+                        CHECK(answer.count == baselines.at(key).count);
+                        counted += params.count_solutions && answer.satisfiable;
                         if (! answer.mapping.empty())
                             CHECK_NOTHROW(verify_homomorphism(pattern, target, row[0] == 0, row[0] == 1, row[1] == 1, answer.mapping));
                     }
             }
         }
     }
+    CHECK(counted > 1000);
 }

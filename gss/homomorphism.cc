@@ -293,6 +293,8 @@ namespace
                 round_schedule->did_a_restart();
             }
 
+            searcher.finish_counting_symmetric_solutions(result.solution_count, result.complete);
+
             keep_complete_only_if_in_time(params, result);
 
             if (params.restarts_schedule->might_restart())
@@ -998,10 +1000,22 @@ auto gss::solve_homomorphism_problem(
     }
 
     // What symmetry deletes is implied, so it goes with anything else that is, and that only
-    // leaves out what is not implied or not symmetric. Counting needs every solution.
+    // leaves out what is not implied or not symmetric.
     if (Symmetries::Ignore != params.pattern_symmetries || Symmetries::Ignore != params.target_symmetries) {
-        if (params.count_solutions)
-            throw UnsupportedConfiguration{"Symmetries cannot yet be used when counting"};
+        // When counting, it is not implied: each solution found counts for those deleted because of
+        // it. So every one has to be found exactly once, in one search, and there is only the count.
+        if (params.count_solutions) {
+            if (Symmetries::Skip == params.pattern_symmetries || Symmetries::Skip == params.target_symmetries)
+                throw UnsupportedConfiguration{"Counting with symmetries has to delete, because propagation could find a solution that is only skipped"};
+            if (params.proof_options)
+                throw UnsupportedConfiguration{"Proof logging cannot yet be used when counting with symmetries"};
+            if (1 != params.n_threads || params.staged || params.restarts_schedule->might_restart())
+                throw UnsupportedConfiguration{"Counting with symmetries needs a sequential search without restarts or staging, use --restarts none"};
+            if (params.split_components)
+                throw UnsupportedConfiguration{"Counting with symmetries cannot yet be used with splitting into components"};
+            if (params.enumerate_callback || params.sample_solutions)
+                throw UnsupportedConfiguration{"Counting with symmetries does not visit every solution, so it cannot print or sample them, or stop at a limit"};
+        }
         if (Symmetries::Ignore != params.pattern_symmetries && Symmetries::Ignore != params.target_symmetries &&
             params.pattern_symmetries != params.target_symmetries)
             throw UnsupportedConfiguration{"Pattern and target symmetries cannot be used in different ways"};

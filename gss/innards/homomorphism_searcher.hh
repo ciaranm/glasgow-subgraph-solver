@@ -9,6 +9,7 @@
 #include <gss/innards/homomorphism_model.hh>
 #include <gss/innards/homomorphism_traits.hh>
 #include <gss/innards/watches.hh>
+#include <gss/loooong.hh>
 
 #include <chrono>
 #include <cstddef>
@@ -113,6 +114,23 @@ namespace gss::innards
             std::shared_ptr<const StabiliserOrbits::Orbit> vertices, values;
         };
         auto images_of_refuted(const HomomorphismAssignments & assignments, unsigned branch_v, unsigned value) -> SymmetricImages;
+
+        // When counting with symmetries, each solution found stands for several. It counts as the
+        // product, over the decisions it was found under, of the sizes of the two orbits, divided
+        // by how many vertices of the one it sends to values in the other (see "Counting" in
+        // dev_docs/symmetry-handling.md). The products of the sizes so far, where they change, are
+        // kept here, along with what is needed for the divisors that might not be one.
+        struct SharedDecision
+        {
+            std::vector<unsigned> vertices;
+            SVOBitset values;
+        };
+        std::vector<loooong> _orbit_size_products;
+        std::vector<SharedDecision> _shared_decisions;
+        std::map<loooong, loooong> _counts_by_divisor;
+        unsigned long long _symmetric_solutions_found = 0, _symmetric_solutions_divided = 0;
+
+        auto count_symmetric_solutions(const HomomorphismAssignments & assignments, loooong & solution_count) -> void;
 
         // Derive that, for the images that were just found.
         auto prove_images_of_refuted(const HomomorphismAssignments & assignments, const Domains & domains,
@@ -272,6 +290,10 @@ namespace gss::innards
 
         // Append this searcher's filter-activation counts, if it was recording any.
         auto add_extra_stats(std::list<std::string> & stats) const -> void;
+
+        /// When counting with symmetries, add what was not a whole number for each solution, once
+        /// the search is over. If that was complete, then the total is whole.
+        auto finish_counting_symmetric_solutions(loooong & solution_count, bool complete) -> void;
 
         auto set_seed(unsigned seed) -> void;
 

@@ -213,7 +213,7 @@ StabiliserOrbits::StabiliserOrbits(unsigned degree, vector<Permutation> generato
     _stabilisers(stabilisers),
     _cache_limit(cache_limit)
 {
-    if (Stabilisers::Exact == _stabilisers) {
+    if (Stabilisers::FixingGenerators != _stabilisers) {
         _generators = move(generators);
         return;
     }
@@ -266,8 +266,12 @@ auto StabiliserOrbits::make_room(Cache_ & cache, std::size_t & bytes, std::size_
 
 auto StabiliserOrbits::stabiliser(vector<unsigned> fixed) -> Group
 {
-    if (! _group)
-        _group = make_shared<const PermutationGroup>(_degree, _generators);
+    if (! _group) {
+        PermutationGroup group{_degree, _generators};
+        if (Stabilisers::CertainlyExact == _stabilisers)
+            group.complete();
+        _group = make_shared<const PermutationGroup>(std::move(group));
+    }
     if (fixed.empty())
         return _group;
 
@@ -343,7 +347,7 @@ auto StabiliserOrbits::orbit(const vector<unsigned> & fixed, unsigned vertex) ->
 
 auto StabiliserOrbits::orbit_with_representatives(const vector<unsigned> & fixed, unsigned vertex) -> vector<pair<unsigned, Permutation>>
 {
-    if (Stabilisers::Exact == _stabilisers)
+    if (Stabilisers::FixingGenerators != _stabilisers)
         return gss::innards::orbit_with_representatives(stabiliser(fixed)->generators(), vertex);
 
     auto reached = reach(fixed, vertex);

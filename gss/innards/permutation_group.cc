@@ -15,10 +15,8 @@ using std::vector;
 
 namespace
 {
-    // How many random elements in a row have to be in what we have so far before we believe that
-    // it is everything. If it is not, it is at most half of the group, so for elements chosen
-    // uniformly this is wrong with probability at most one in 2^this.
-    constexpr unsigned random_elements_to_be_convinced = 40;
+    // The same, for changing the base, when we know how large the answer should be.
+    constexpr unsigned random_elements_to_give_up = 40;
 
     auto identity(unsigned degree) -> Permutation
     {
@@ -48,7 +46,7 @@ PermutationGroup::PermutationGroup(unsigned degree) :
 {
 }
 
-PermutationGroup::PermutationGroup(unsigned degree, const vector<Permutation> & generators) :
+PermutationGroup::PermutationGroup(unsigned degree, const vector<Permutation> & generators, unsigned random_elements_to_be_convinced) :
     _degree(degree)
 {
     for (auto & g : generators) {
@@ -142,6 +140,54 @@ auto PermutationGroup::sift_and_add(Permutation p) -> bool
     return true;
 }
 
+auto PermutationGroup::complete() -> void
+{
+    // Schreier's lemma: a level's generators, between coset representatives, give generators for
+    // the stabiliser of its base point. So if each of these is in what the levels after it
+    // describe, nothing is missing. Something added at one level can only add to what has to be
+    // checked there and at the levels before it, and working from the last level, those come next.
+    auto representative = [&](const Level & level, unsigned to) {
+        vector<int> path;
+        for (; to != level.base_point; to = level.reached_from[to])
+            path.push_back(level.reached_by[to]);
+        auto result = identity(_degree);
+        for (auto p = path.rbegin(); p != path.rend(); ++p)
+            then(result, _generators[*p].forward);
+        return result;
+    };
+
+    for (size_t l = _levels.size(); l-- > 0;) {
+        for (size_t o = 0; l < _levels.size() && o < _levels[l].orbit.size();) {
+            auto from = _levels[l].orbit[o];
+            auto to_here = representative(_levels[l], from);
+            bool added = false;
+            for (size_t g = 0; g < _levels[l].generators.size(); ++g) {
+                auto index = _levels[l].generators[g];
+                auto to = _generators[index].forward[from];
+                // this is how we got there, so it gives the identity
+                if (to != _levels[l].base_point && _levels[l].reached_by[to] == int(index) && _levels[l].reached_from[to] == from)
+                    continue;
+                // The sifting divides by the representative of where this takes the base point.
+                auto product = to_here;
+                then(product, _generators[index].forward);
+                if (sift_and_add(product)) {
+                    added = true;
+                    break;
+                }
+            }
+            if (added) {
+                // Levels after this one may have a new generator, or be new, so start again from
+                // the last.
+                l = _levels.size() - 1;
+                o = 0;
+            }
+            else
+                ++o;
+        }
+    }
+    _known_complete = true;
+}
+
 auto PermutationGroup::random_element(mt19937 & rand) const -> Permutation
 {
     // Every element is a product of one coset representative from each level, in exactly one
@@ -161,6 +207,7 @@ auto PermutationGroup::random_element(mt19937 & rand) const -> Permutation
 auto PermutationGroup::from_level(size_t first) const -> PermutationGroup
 {
     PermutationGroup result{_degree};
+    result._known_complete = _known_complete;
     if (first >= _levels.size())
         return result;
 
@@ -232,7 +279,8 @@ auto PermutationGroup::stabiliser(unsigned point) const -> PermutationGroup
 
     // Build a structure for the same group with this point first. We know how large it has to
     // be, and have a source of uniformly random elements, so this finishes as soon as it is
-    // complete. The limit is for if our own structure is not complete, when our order is wrong.
+    // complete. The limit is for if our own structure is not complete, when our order is wrong. If
+    // we know that it is complete, then so is anything of the same order.
     PermutationGroup changed{_degree};
     changed.add_level(point);
     for (auto & g : _generators)
@@ -240,8 +288,9 @@ auto PermutationGroup::stabiliser(unsigned point) const -> PermutationGroup
 
     mt19937 rand;
     auto target = order();
-    for (unsigned in_a_row = 0; in_a_row < random_elements_to_be_convinced && changed.order() < target;)
+    for (unsigned in_a_row = 0; (_known_complete || in_a_row < random_elements_to_give_up) && changed.order() < target;)
         in_a_row = changed.sift_and_add(random_element(rand)) ? 0 : in_a_row + 1;
+    changed._known_complete = _known_complete;
     return changed.from_level(1);
 }
 

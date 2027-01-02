@@ -51,7 +51,11 @@ apart matters:
 | `--sample-solutions` with `--solution-limit` | …needs every solution to be counted… |
 | `--sample-solutions` with `--decomposition` | Sampling solutions cannot be used with decomposition |
 | `--sample-seed` without `--sample-solutions` | `--sample-seed needs --sample-solutions` |
-| `--pattern-symmetries` or `--target-symmetries` when counting | Symmetries cannot yet be used when counting |
+| `--pattern-symmetries skip` or `--target-symmetries skip` when counting | Counting with symmetries has to delete… |
+| either when counting, with `--prove` | Proof logging cannot yet be used when counting with symmetries |
+| either when counting, with restarts, `--staged` or threads | …needs a sequential search without restarts or staging… |
+| either when counting, with `--split-components` | …cannot yet be used with splitting into components |
+| either when counting, with `--print-all-solutions`, `--solution-limit` or `--sample-solutions` | …does not visit every solution… |
 | either with `--assume` | …which are not symmetric |
 | either with less-constraints | …cannot be used with less-constraints |
 | one of them `delete` and the other `skip` | …cannot be used in different ways |
@@ -218,9 +222,9 @@ Not covered, and worth deciding on separately:
 - **`--split-components`**, which `random_homomorphism_test.cc` checks against plain counting
   in every family, injective and non-injective, instead, with the filters at their
   defaults. It refuses local injectivity.
-- **`--pattern-symmetries`** and **`--target-symmetries`** are not columns, because they are refused when counting, which would
-  leave half of the rows testing nothing. A second case in the same file runs every row that
-  decides with each way of using them, and `random_homomorphism_test.cc` has instances whose
+- **`--pattern-symmetries`** and **`--target-symmetries`** are not columns, because when counting they are refused with
+  restarts, staging and skipping, which would leave many of the rows testing nothing. A second case in
+  the same file runs every row with each way of using them that it allows, and `random_homomorphism_test.cc` has instances whose
   graphs are made to be symmetric.
 - **Mixed instances**, as above.
 
